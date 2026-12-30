@@ -2,7 +2,7 @@
 
 next-intl разбирает каждую строку перевода как [ICU MessageFormat](https://unicode-org.github.io/icu/userguide/format_parse/messages/). Формы множественного числа, выбор по значению, форматирование чисел и дат и разметка описываются в самом сообщении, а не в `if` внутри компонента. Переводчик может поменять порядок слов или формы, не трогая код.
 
-Где посмотреть вживую: [/demo/plurals](../src/app/[locale]/demo/plurals/page.tsx) — серверная часть и клиентский островок [PluralsPlayground](../src/app/[locale]/demo/plurals/_components/PluralsPlayground.tsx), ошибки формы в namespace `contact.errors` и `blog.publishedOn` в [en.json](../src/shared/i18n/messages/en.json).
+Где посмотреть вживую: [/demo/plurals](../src/app/[locale]/demo/plurals/page.tsx) — серверная часть и клиентский островок [PluralsPlayground](../src/app/[locale]/demo/plurals/_components/PluralsPlayground.tsx), ошибки формы (`contact.errors`), `blog.publishedOn` и письмо с тегами (`contactEmail.body`) в [en.json](../src/shared/i18n/messages/en.json).
 
 > Как сообщения попадают в компоненты и как типизируются аргументы — [03-translations.md](./03-translations.md). Глобальные форматы и `useFormatter` — [05-formatting.md](./05-formatting.md).
 
@@ -29,12 +29,13 @@ next-intl разбирает каждую строку перевода как [
 "downloads": "{count, number, ::compact-short} {count, plural, one {download} other {downloads}}",
 ```
 
-Четыре правила, которые стоит знать до первого сообщения:
+Пять правил, которые стоит знать до первого сообщения:
 
 - **`other` обязателен** в `plural`, `selectordinal` и `select`. Без него сообщение не форматируется вообще, для любого значения: вместо текста будет ключ и ошибка `INVALID_MESSAGE`.
 - **`#` внутри `plural`/`selectordinal`** — это значение, отформатированное как число по правилам локали: `1,000 items` в en, `1 000 элементов` в ru. Вне plural `#` — обычный символ.
 - **`=N` приоритетнее категорий.** `=0 {no items}` срабатывает раньше `other` (en) или `many` (ru). Отдельной категории `zero` в en/ru/uk нет, поэтому `=0` — единственный способ задать фразу для нуля.
 - **Конструкция задаёт тип аргумента.** `{n, plural}` требует число, `{d, date}` — `Date`, `{name}` — строку. При включённой типизации ([03-translations.md](./03-translations.md), раздел «Строгие ICU-аргументы») ошибка ловится на компиляции.
+- **В именах аргументов и ключах `select` — только буквы, цифры и `_`.** Дефис или точка ломают всё сообщение: `{first-name}`, `{user.name}` и `{locale, select, en-GB {…} other {…}}` дают `INVALID_MESSAGE`, на экране — ключ. `check:translations` это ловит. Код локали или enum с дефисом замени при вызове: в сообщении `en_GB {British English}`, в коде `t('label', { locale: locale.replaceAll('-', '_') })`.
 
 ## Плюралы: en / ru / uk
 
@@ -154,32 +155,11 @@ ru: `1 загрузка · 1,5 тыс. загрузок · 1,2 млн загру
 
 ### Глобальные форматы перекрывают встроенные стили
 
-Глобальные форматы из [request.ts](../src/shared/i18n/request.ts) доступны в сообщениях по имени:
+Глобальные форматы из [formats.ts](../src/shared/i18n/formats.ts) доступны в сообщениях по имени. В шаблоне это `short`, `long` и `withTime` для дат, `currency` и `percent` для чисел ([определения](./05-formatting.md#глобальные-formats)).
 
-```ts
-export const formats = {
-  dateTime: {
-    short: { day: 'numeric', month: 'short', year: 'numeric' },
-    long: { day: 'numeric', month: 'long', year: 'numeric' },
-    withTime: {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      // 'numeric', not '2-digit': "8:30 PM" in en, "20:30" in ru/uk.
-      hour: 'numeric',
-      minute: '2-digit',
-    },
-  },
-  number: {
-    currency: { style: 'currency', currency: 'EUR' },
-    percent: { style: 'percent', maximumFractionDigits: 1 },
-  },
-} satisfies Formats
-```
+Если имя совпадает со встроенным ICU-стилем (`short`/`medium`/`long`/`full` у дат, `integer`/`percent`/`currency` у чисел), глобальный формат перекрывает этот стиль внутри сообщений. Две детали документация next-intl не описывает, их видно в исходниках use-intl (`convertFormatsToIntlMessageFormat`) и intl-messageformat (`mergeConfig`):
 
-Если имя совпадает со встроенным ICU-стилем (`short`/`medium`/`long`/`full` у дат, `integer`/`percent`/`currency` у чисел), глобальный формат перекрывает этот стиль внутри сообщений. next-intl документирует обращение к глобальным форматам из сообщений по имени (пример с `{orderDate, date, short}` на странице configuration → formats), но о перекрытии легко забыть. Две детали на страницах configuration, dates-times и numbers не описаны, их видно в исходниках use-intl (`convertFormatsToIntlMessageFormat`) и intl-messageformat (`mergeConfig`):
-
-- **Формат накладывается, а не заменяет.** Поля глобального формата заменяют одноимённые поля встроенного стиля, остальные поля стиля остаются. Форматы шаблона задают те же поля, что встроенные `date`-стили (`day`, `month`, `year`), поэтому для `{d, date, short}` и `{d, date, long}` это полная замена.
+- **Формат накладывается, а не заменяет.** Поля глобального формата заменяют одноимённые поля встроенного стиля, остальные поля стиля остаются: `long: { year: 'numeric' }` не сократит `{d, date, long}` до года. Форматы шаблона задают те же поля, что встроенные `date`-стили (`day`, `month`, `year`), поэтому для `{d, date, short}` и `{d, date, long}` это полная замена.
 - **`dateTime`-форматы действуют и на `date`, и на `time`.** next-intl подставляет один и тот же набор и в `{d, date, …}`, и в `{d, time, …}`. Поэтому в шаблоне `{d, time, short}` выводит дату вместе со временем: встроенные `hour` и `minute` плюс `day`, `month`, `year` из глобального `short`.
 
 Для `d = new Date('2026-03-15T18:30:00Z')` и `timeZone: 'Europe/Kyiv'`:
@@ -199,7 +179,7 @@ export const formats = {
 
 **Грабли:** имя формата внутри сообщения не проверяет никто. `Formats` в `AppConfig` типизирует только вызовы `format.*`, а `createMessagesDeclaration` — только тип аргумента. В рантайме неизвестное имя тихо заменяется форматом по умолчанию: `{d, date, nope}` → `3/15/2026`, без ошибки.
 
-Подробнее о форматах, `timeZone` и `now` — [05-formatting.md](./05-formatting.md).
+Подробнее о форматах, часовом поясе и относительном времени — [05-formatting.md](./05-formatting.md).
 
 ## Разметка: `t.rich` и `t.markup`
 
@@ -220,15 +200,15 @@ export const formats = {
 ```
 
 - Переводчик может переставить `<link>` в любое место фразы, код не меняется. Теги можно вкладывать друг в друга.
-- При строгой типизации нужно передать функции для **всех** тегов сообщения. Забытый `strong` — ошибка компиляции.
+- При строгой типизации набор функций должен совпадать с тегами сообщения. Забытый `strong` — ошибка TS2345, лишний тег в объектном литерале — TS2353.
 - **Атрибуты задаются только в коде.** `href`, `className` в сообщении не пишут. Если URL должен переводиться, вынеси его в отдельный ключ.
 - **Самозакрывающийся тег не работает.** Для ICU-парсера `<br/>` — не тег: он тихо выводится как текст `<br/>`, без ошибки. Пиши `Hello,<br></br>how are you?` и `br: () => <br />`.
-- Общие теги (`b`, `i`, `br`) удобно держать в одном компоненте `RichText` с render-prop. Этот паттерн описан в документации next-intl, в шаблоне его нет.
+- Общие теги (`b`, `i`, `br`) удобно держать в одном объекте или компоненте `RichText` с render-prop (паттерн из документации next-intl, в шаблоне его нет). Набор, переданный переменной или через spread (`t.rich('terms', { ...tags })`), может содержать лишние теги: TypeScript проверит только недостающие.
 - `<Trans>` из react-i18next в next-intl нет, его роль играет `t.rich`. Работает и в Server Components: `getTranslations` возвращает тот же `t`.
 
 ### `t.markup` — HTML-строка
 
-`t.markup` возвращает строку, а функции тегов получают и возвращают строки. Это для HTML вне React: письма, RSS, шаблоны для сторонних систем. Пример:
+`t.markup` возвращает строку, а функции тегов получают и возвращают строки. Это для HTML вне React: письма, шаблоны для сторонних систем. Так шаблон собирает письмо о принятой заявке ([confirmation-email.ts](../src/features/contact/api/confirmation-email.ts), разбор — в [03-translations.md](./03-translations.md#переводы-вне-nextjs)). Пример:
 
 ```ts
 const html = t.markup('terms', {
@@ -238,7 +218,7 @@ const html = t.markup('terms', {
 // 'I agree to the <a href="/about">terms</a> and <b>privacy policy</b>'
 ```
 
-> **`t.markup` ничего не экранирует.** Значения аргументов и `chunks` вставляются как есть: `t.markup('m', { name: '<img src=x onerror=alert(1)>', … })` для `Hi {name}, <b>welcome</b>` вернёт `Hi <img src=x onerror=alert(1)>, <b>welcome</b>`. Всё, что пришло от пользователя, экранируй **до** передачи в `t.markup`, например функцией из пакета `escape-html`. Тогда и `chunks`, в которые попадают подставленные значения, будут безопасны. Обычный `t()` тоже не экранирует, но React экранирует текст при рендере. Риск появляется, только когда строка уходит в HTML как есть: `dangerouslySetInnerHTML`, тело письма, конкатенация шаблона.
+> **`t.markup` ничего не экранирует.** Значения аргументов и `chunks` вставляются как есть: `t.markup('m', { name: '<img src=x onerror=alert(1)>', … })` для `Hi {name}, <b>welcome</b>` вернёт `Hi <img src=x onerror=alert(1)>, <b>welcome</b>`. Всё, что пришло от пользователя, экранируй **до** передачи в `t.markup`: пакетом `escape-html` или своей функцией в одну строку, как `escapeXml` в [rss.xml/route.ts](../src/app/[locale]/blog/rss.xml/route.ts). Тогда и `chunks`, в которые попадают подставленные значения, будут безопасны. Обычный `t()` тоже не экранирует, но React экранирует текст при рендере. Риск появляется, только когда строка уходит в HTML как есть: `dangerouslySetInnerHTML`, тело письма, конкатенация шаблона.
 
 ## Массивы, необязательные ключи: `t.raw` и `t.has`
 
@@ -263,7 +243,7 @@ return <ul>{KEYS.map((key) => <li key={key}>{t(key)}</li>)}</ul>
 
 Каждый пункт проходит через ICU (plural, теги, аргументы), проверяется типами и `check:translations`, работает с precompile.
 
-Если набор пунктов разный по локалям, документация предлагает обходить ключи namespace'а через `Object.keys(useMessages().features)` (на сервере — через `getMessages()`). Учти, что в этом шаблоне `check:translations` требует одинаковых ключей во всех локалях, а fallback-merge и так подмешивает ключи из en.
+Если набор пунктов разный по локалям, документация предлагает обходить ключи namespace'а через `Object.keys(useMessages().features)` (на сервере — через `getMessages()`). Учти, что в этом шаблоне `check:translations` требует одинаковых ключей во всех локалях, а fallback и так подмешивает ключи из en.
 
 ### `t.raw` — значение как есть
 
@@ -274,13 +254,13 @@ return <ul>{KEYS.map((key) => <li key={key}>{t(key)}</li>)}</ul>
 - ICU внутри элементов не обрабатывается;
 - нужен каст из `any`;
 - `check:translations` считает массив листом и сверяет только тип, а аргументы, теги и plural-категории внутри не проверяет;
-- `t.raw` **не поддерживается с `experimental.messages.precompile`** ([03-translations.md](./03-translations.md#опционально-прекомпиляция-сообщений)).
+- с `experimental.messages.precompile` `t.raw` **не поддерживается**: `next dev` бросает ошибку, а production-сборка для сообщений с аргументами молча возвращает скомпилированный массив вместо строки ([03-translations.md](./03-translations.md#опционально-прекомпиляция-сообщений)).
 
 В шаблоне `t.raw` не используется.
 
 ### `t.has` — есть ли ключ
 
-`t.has('key')` возвращает `boolean` и нужен для необязательных текстов: показать подсказку, только если она есть. Ключ типизирован, как у `t()`. Поправка на этот шаблон: из-за fallback-merge в `request.ts` любой ключ из `en.json` существует во всех локалях, так что `t.has` отвечает на вопрос «есть ли ключ в словаре», а не «переведён ли он».
+`t.has('key')` возвращает `boolean` и нужен для необязательных текстов: показать подсказку, только если она есть. Ключ типизирован, как у `t()`. Поправка на этот шаблон: из-за fallback в [load-messages.ts](../src/shared/i18n/load-messages.ts) любой ключ из `en.json` существует во всех локалях, так что `t.has` отвечает на вопрос «есть ли ключ в словаре», а не «переведён ли он».
 
 ## Апострофы и экранирование
 
@@ -300,7 +280,7 @@ return <ul>{KEYS.map((key) => <li key={key}>{t(key)}</li>)}</ul>
 
 - **`{{name}}` — не экранирование**, а синтаксическая ошибка (`INVALID_MESSAGE`).
 - **Проще всего обойти проблему типографским апострофом:** `’` (U+2019) или в украинском `ʼ` (U+02BC). Для ICU это обычные символы. В `uk.json` сейчас стоят ASCII-апострофы («Ім'я», «ім'я», «Зв'язатися»). Они безопасны, пока за ними не идёт спецсимвол из списка выше.
-- Если апостроф съел аргумент или тег в ru/uk, `check:translations` это поймает: в AST они пропадут, и сверка с en сообщит `missing argument {name}` или `missing tag <link>`. Если баг сидит в самом `en.json`, а переводы правильные, сверка срабатывает с другой стороны: ru и uk получают `unknown argument {name}` и `unknown tag <link>`. Пропавший аргумент заодно ломает `typecheck`: `t('greeting', { name })` перестаёт компилироваться. Пропавший тег типы не ловят, лишняя функция в `t.rich` ошибкой не считается.
+- Если апостроф съел аргумент или тег в ru/uk, `check:translations` это поймает: в AST они пропадут, и сверка с en сообщит `missing argument {name}` или `missing tag <link>`. Если баг сидит в самом `en.json`, а переводы правильные, сверка срабатывает с другой стороны: ru и uk получают `unknown argument {name}` и `unknown tag <link>`. Пропавшее в `en.json` заодно ломает `typecheck`: `t('greeting', { name })` перестаёт компилироваться (TS2345), а на лишнюю функцию в `t.rich('terms', { link: … })` TypeScript отвечает TS2353. Исключение — общий набор тегов из переменной или spread.
 
 ## Как проверять сообщения
 
@@ -313,4 +293,4 @@ return <ul>{KEYS.map((key) => <li key={key}>{t(key)}</li>)}</ul>
   Подробнее и про CI — [14-testing.md](./14-testing.md).
 - **Типы** (`createMessagesDeclaration`) проверяют аргументы в коде по `en.json` ([03-translations.md](./03-translations.md)).
 - **Не проверяет никто:** имена форматов внутри сообщений, смысл перевода и баги в самом `en.json`, которые остаются валидным ICU и не расходятся с ru/uk по аргументам и тегам.
-- Официальный example next-intl использует линтер сообщений `@eloqnt/cli`. В шаблон он не добавлен и здесь не проверялся.
+- Официальный example next-intl использует линтер сообщений `@eloqnt/cli`. В шаблон он не добавлен. Конфиг и сравнение с `check:translations` — в [14-testing.md](./14-testing.md#eloqnt-lint--официальная-опция).

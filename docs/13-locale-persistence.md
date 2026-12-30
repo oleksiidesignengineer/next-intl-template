@@ -6,10 +6,11 @@
 - Cookie в шаблоне сессионная, как по умолчанию в next-intl. Долгий `maxAge` включается явно (opt-in).
 - Писать cookie в коде приложения не нужно: её ставят proxy (на document-запросах) и навигация next-intl (на клиенте).
 - Исключение — смена языка на сервере, например после логина. Там нужны Server Action, `cookies().set()` и `redirect({ href, locale })`.
-- Route Handler `/api/locale` удалён.
+- Отдельный эндпоинт для смены языка не нужен.
 - Если перед приложением стоит CDN, proxy должен выполняться до кеша.
+- Автоматический редирект по языку браузера можно заменить предложением: рецепт [в конце](#предложить-язык-вместо-редиректа).
 
-Все ответы proxy ниже сняты curl с production-сборки шаблона.
+Ответы proxy ниже сняты с production-сборки шаблона (Next.js 16.5.3, next-intl 4.17.5).
 
 ## Где cookie влияет на язык, а где нет
 
@@ -22,6 +23,13 @@ Proxy выбирает локаль в таком порядке: префикс
 | `/about` + `Cookie: NEXT_LOCALE=ru` | 307 → `/ru/o-nas` |
 | `/ru` + `Cookie: NEXT_LOCALE=uk` (document) | 200, страница на русском, `Set-Cookie: NEXT_LOCALE=ru` |
 | `/en/about` + `Cookie: NEXT_LOCALE=ru` (document) | 307 → `/about`, `Set-Cookie: NEXT_LOCALE=en` |
+
+**`Accept-Language` сопоставляется нестрого.** next-intl использует алгоритм «best fit» (`@formatjs/intl-localematcher`), который учитывает близость языков:
+
+- Если в заголовке нет ни одного языка сайта, срабатывает близкий. С локалями `en`, `ru`, `uk` заголовок `be-BY,be;q=0.9` или `kk-KZ` даёт `/ru`, то же для киргизского, узбекского, армянского и азербайджанского. Польский, болгарский и грузинский получают английскую версию.
+- Если язык сайта в списке есть, выигрывает он: `be-BY,be;q=0.9,en-US;q=0.8,en;q=0.7` даёт английскую.
+
+Не подходит такое распределение — выключи `localeDetection` или выбирай локаль сам до вызова middleware.
 
 Отсюда главное: **язык меняется переходом на URL другой локали, а не записью cookie.** Страницы `/ru/*` пререндерены на русском, и на первом же document-запросе proxy вернёт cookie к значению из префикса. Схема «записать cookie и вызвать `router.refresh()`» на префиксных URL не работает. Она осмысленна только при `localePrefix: 'never'` ([08-pathnames.md](./08-pathnames.md)).
 
@@ -51,7 +59,7 @@ localeCookie: { maxAge: 60 * 60 * 24 * 365 },
 
 ## Кто и когда ставит cookie
 
-**1. Proxy — только на document-запросах** (с next-intl 4.13.3). Prefetch, RSC-запросы при soft-навигации и ревалидация cookie не трогают. Проверено: тот же `/ru/o-nas` с `Sec-Fetch-Dest: empty` отвечает без `Set-Cookie`. Запрос вообще без `Sec-Fetch-Dest` (curl, боты, старые клиенты) proxy считает document-запросом (`if (secFetchDest != null && secFetchDest !== 'document') return`). Поэтому голый curl на `/` в замере выше получил `Set-Cookie`. Комментарий в исходнике next-intl (`middleware/syncCookie.js`):
+**1. Proxy — только на document-запросах.** Prefetch, RSC-запросы при soft-навигации и ревалидация cookie не трогают. Тот же `/ru/o-nas` с `Sec-Fetch-Dest: empty` отвечает без `Set-Cookie`. Запрос вообще без `Sec-Fetch-Dest` (curl, боты, старые клиенты) proxy считает document-запросом (`if (secFetchDest != null && secFetchDest !== 'document') return`). Поэтому голый curl на `/` в замере выше получил `Set-Cookie`. Комментарий в [исходнике next-intl](https://github.com/amannn/next-intl/blob/main/packages/next-intl/src/middleware/syncCookie.ts) (в собранном пакете его нет):
 
 > Only document requests indicate that the user is actually navigating to a page—in contrast to background requests of the client-side router like prefetches and cache revalidations. […] Locale switches via a soft navigation update the cookie on the client side.
 
@@ -119,19 +127,17 @@ export async function signIn(formData: FormData) {
 - **`redirect` вызывай вне `try/catch`**: он бросает исключение.
 - **Смена языка в настройках профиля** делается тем же приёмом: сохранить в БД, поставить cookie, сделать `redirect` на ту же страницу в новой локали.
 
-## Почему удалён `/api/locale`
+## Отдельный эндпоинт для языка не нужен
 
-В шаблоне был Route Handler `POST /api/locale`, который ставил cookie. Удалён по четырём причинам:
+Route Handler вида `POST /api/locale`, который ставит cookie, при префиксной маршрутизации лишний:
 
-1. **Избыточен.** При префиксной маршрутизации next-intl сам ставит cookie на клиенте и в proxy.
-2. **Обещанный сценарий не работал.** «POST cookie + `router.refresh()` показывает новый язык» ломался на префиксных URL: `/ru` с `Cookie: NEXT_LOCALE=uk` отдаёт русскую страницу и переписывает cookie обратно.
-3. **Самописная проверка Origin была неполной.** Она сравнивала `Origin` только с `Host`, поэтому за reverse proxy, который меняет `Host`, давала ложный 403. В Server Actions проверка встроена (документация Next, `serverActions`): «Next.js compares the host in a request's `Origin` header against the app's own host, taken from `x-forwarded-host` or `host`, and rejects the action when the two differ».
-4. **Атрибуты cookie расходились с proxy.** Handler в production ставил `Secure`, а proxy нет. Общие константы покрывали только имя и `maxAge`, а `secure` handler добавлял сам.
+- cookie уже ставят proxy и навигация next-intl, с одинаковыми атрибутами;
+- язык он не меняет: `/ru` с `Cookie: NEXT_LOCALE=uk` отдаёт русскую страницу и переписывает cookie обратно на `ru`;
+- проверку происхождения запроса пришлось бы писать самому. В Server Actions она встроена: «Next.js compares the host in the request's `Origin` header with `x-forwarded-host`, or `host` when `x-forwarded-host` is absent. A mismatch is rejected unless the origin host matches an entry in `allowedOrigins`».
 
-HTTP-эндпоинт имеет смысл, только если локаль меняет клиент вне React-навигации и без префиксов в URL: нативное приложение или WebView при `localePrefix: 'never'`. Тогда нужно:
+Эндпоинт имеет смысл, только если локаль меняет клиент вне React-навигации и без префиксов в URL: нативное приложение или WebView при `localePrefix: 'never'`. Тогда нужно:
 - валидировать локаль через `hasLocale`;
-- проверять `Origin` против `x-forwarded-host ?? host` (или использовать токен);
-- задать политику для запросов без `Origin`;
+- проверять `Origin` против `x-forwarded-host ?? host` (или использовать токен) и решить, что делать с запросами без `Origin`;
 - ставить атрибуты cookie ровно как в `routing.localeCookie`.
 
 ## CDN и кеширование
@@ -147,7 +153,7 @@ Cache-Control: s-maxage=31536000
 
 Тот же `/` с `Accept-Language: ru` отдаёт 307 → `/ru`, с `Cookie: NEXT_LOCALE=uk` — 307 → `/uk`. У редиректов proxy нет `Cache-Control`. В `Vary` нет ни `Cookie`, ни `Accept-Language`.
 
-**Правильная схема — proxy до кеша.** Документация Next.js ([CDN Caching](https://nextjs.org/docs/app/guides/cdn-caching)): «`proxy.js` should run before the CDN cache so it remains the source of truth for auth, redirects, and rewrites. If your deployment places `proxy.js` behind the CDN, configure the cache layer to bypass caching for routes that depend on `proxy.js` decisions». Vercel работает именно так: Routing Middleware «runs globally before the cache» ([документация Vercel](https://vercel.com/docs/routing-middleware)). У `next start` без внешнего CDN кеш Next тоже стоит после proxy.
+**Правильная схема — proxy до кеша.** Документация Next.js ([CDN Caching](https://nextjs.org/docs/app/guides/cdn-caching)): «`proxy.js` (previously Middleware) should run before the CDN cache so it remains the source of truth for auth, redirects, and rewrites. If your deployment places `proxy.js` behind the CDN, configure the cache layer to bypass caching for routes that depend on `proxy.js` decisions». Vercel работает именно так: Routing Middleware выполняется «before Vercel checks the CDN cache» ([документация Vercel](https://vercel.com/docs/routing-middleware)). У `next start` без внешнего CDN кеш Next тоже стоит после proxy.
 
 **Что ломается, если CDN стоит перед приложением и кеширует по URL** (Cloudflare, CloudFront, nginx `proxy_cache` и т.п.):
 
@@ -158,8 +164,134 @@ Cache-Control: s-maxage=31536000
 **Варианты, если proxy за CDN:**
 
 1. **Не кешировать в общем кеше URL без префикса** (при `as-needed` это все страницы дефолтной локали) или включить в ключ кеша значение `NEXT_LOCALE` и нормализованный язык из `Accept-Language`. Ответы proxy с 307 не кешировать.
-2. **Сделать ответы однозначными по URL.** Вариант первый — `localePrefix: 'always'`: страницы всегда с префиксом, а без префикса идут только 307. Вариант второй — `localeDetection: false` вместе с `localeCookie: false`: URL без префикса всегда отдаёт дефолтную локаль. Плата — префикс у основного рынка или потеря автоопределения языка. Компромиссы описаны в [08-pathnames.md](./08-pathnames.md#localeprefix-as-needed-always-never).
+2. **Сделать ответы однозначными по URL.** Вариант первый — `localePrefix: 'always'`: страницы всегда с префиксом, а без префикса идут только 307. Вариант второй — `localeDetection: false` вместе с `localeCookie: false`: URL без префикса всегда отдаёт дефолтную локаль. Плата — префикс у основного рынка или потеря автоопределения языка; второе смягчает [предложение языка](#предложить-язык-вместо-редиректа). Компромиссы описаны в [08-pathnames.md](./08-pathnames.md#localeprefix-as-needed-always-never).
 
 Префиксные страницы тоже иногда несут `Set-Cookie`: `/ru/o-nas` из английского браузера отдаёт `Set-Cookie: NEXT_LOCALE=ru` вместе с `s-maxage`. Повторная раздача этой cookie согласована с URL, поэтому сама по себе безвредна, но правило для `Set-Cookie` на CDN всё равно должно быть осознанным.
+
+## Предложить язык вместо редиректа
+
+Google советует: «Avoid automatically redirecting users from one language version of a site to a different language version of a site» ([документация](https://developers.google.com/search/docs/specialty/international/managing-multi-regional-sites)). Шаблон редиректит только с URL без префикса, `/ru/…` и `/uk/…` открываются у всех. Но присланную английскую ссылку русский браузер по умолчанию так и не откроет.
+
+| | Редирект (шаблон) | Предложение |
+|---|---|---|
+| Первый экран | сразу на языке браузера | может быть на чужом языке |
+| Английская ссылка в русском браузере | открывается русская версия | открывается английская |
+| Ответ на URL без префикса | зависит от cookie и `Accept-Language` | один для всех, кешируется по URL |
+
+Рецепт ниже собран на копии шаблона с Cache Components, страницы остались статическими. Импорты и часть классов в сниппетах опущены.
+
+**1. Выключи определение и cookie** в `routing.ts`:
+
+```ts
+// example
+localeDetection: false,
+localeCookie: false,
+```
+
+**2. Вынеси переключение языка в хук**, чтобы им пользовались и `LangSwitcher`, и баннер. Хук запоминает, что язык уже выбран: после этого предлагать нечего.
+
+```ts
+// example: src/features/locale-switch/model/use-switch-locale.ts
+'use client'
+
+const CHOSEN_KEY = 'locale-chosen'
+
+/** True after the visitor picked or declined a language in this tab. */
+export const isLocaleChosen = () => sessionStorage.getItem(CHOSEN_KEY) !== null
+export const markLocaleChosen = () => sessionStorage.setItem(CHOSEN_KEY, '1')
+
+export function useSwitchLocale() {
+  const router = useRouter()
+  const pathname = usePathname()
+  const params = useParams()
+  const [pending, startTransition] = useTransition()
+
+  function switchLocale(locale: Locale) {
+    markLocaleChosen()
+    const query = window.location.search
+    startTransition(() => {
+      router.replace(
+        // @ts-expect-error -- pathname and params come from the current route
+        { pathname, params, query },
+        { locale }
+      )
+    })
+  }
+
+  return { switchLocale, pending }
+}
+```
+
+**3. Баннер.** Язык браузера читается только на клиенте, поэтому сервер и гидрация рендерят пустоту, а HTML остаётся одинаковым для всех:
+
+```tsx
+// example: src/features/locale-switch/ui/LocaleSuggestion.tsx
+'use client'
+
+const subscribe = () => () => {}
+
+/** First browser language the site has: ['ru-RU', 'en'] → 'ru'. */
+function preferredLocale(locales: readonly Locale[]): Locale | undefined {
+  if (isLocaleChosen()) return undefined
+  return navigator.languages
+    .map((tag) => new Intl.Locale(tag).language)
+    .map((language) => locales.find((locale) => locale === language))
+    .find((locale) => locale !== undefined)
+}
+
+export function LocaleSuggestion({ texts }: { texts: readonly LocaleSuggestionTexts[] }) {
+  const current = useLocale()
+  const { switchLocale, pending } = useSwitchLocale()
+  const [dismissed, setDismissed] = useState(false)
+  const preferred = useSyncExternalStore(
+    subscribe,
+    () => preferredLocale(texts.map(({ locale }) => locale)),
+    () => undefined
+  )
+
+  const suggestion = texts.find(({ locale }) => locale === preferred)
+  if (!suggestion || suggestion.locale === current || dismissed) return null
+
+  return (
+    // Fixed: appearing after hydration must not shift the page (CLS).
+    <div role="region" aria-label={suggestion.text} lang={suggestion.locale} dir={suggestion.dir} className="fixed inset-x-0 bottom-0 z-10 …">
+      <p>{suggestion.text}</p>
+      <button type="button" disabled={pending} onClick={() => switchLocale(suggestion.locale)}>
+        {suggestion.accept}
+      </button>
+      <button type="button" onClick={() => { markLocaleChosen(); setDismissed(true) }}>
+        {suggestion.dismiss}
+      </button>
+    </div>
+  )
+}
+```
+
+`LocaleSuggestionTexts` — это `{ locale, dir, text, accept, dismiss }`. Для региональных локалей (`en-GB`) сравнение по одному языку доработай.
+
+**4. Тексты на всех языках готовит layout**: предложение должен понять тот, кто не понимает страницу.
+
+```tsx
+// example: src/app/[locale]/layout.tsx
+const suggestions = await Promise.all(
+  routing.locales.map(async (other) => {
+    const t = await getTranslations({ locale: other, namespace: 'localeSuggestion' })
+    return { locale: other, dir: TEXT_DIRECTION[other], text: t('text'), accept: t('accept'), dismiss: t('dismiss') }
+  })
+)
+
+<Suspense>
+  <LocaleSuggestion texts={suggestions} />
+</Suspense>
+```
+
+`<Suspense>` нужен по той же причине, что и вокруг `LangSwitcher`: хук читает URL ([06-navigation.md](./06-navigation.md#usepathname)).
+
+Что получилось в Chromium, Firefox и WebKit с русским браузером: `/about` отвечает 200 без `Set-Cookie`, баннер появляется на русском, кнопка ведёт на `/ru/o-nas`. После ручного возврата на английский и перезагрузки баннера нет, после отказа — тоже.
+
+Пять e2e-тестов шаблона проверяют как раз автоопределение и cookie, их придётся поменять:
+- `blog.spec.ts` — `an English link opens the Russian version, not a 404`;
+- `i18n.spec.ts` — `keeps the localized pathname, multi-valued query and sets the cookie`;
+- `routing.spec.ts` — «`/` redirects by Accept-Language», «ANY unprefixed URL follows the visitor's language, not only `/`» и «the proxy sets a SESSION cookie, only on document requests».
 
 Чек-лист перед продакшном — в [15-production-checklist.md](./15-production-checklist.md), тесты — в [14-testing.md](./14-testing.md).

@@ -4,6 +4,8 @@
 
 > Синтаксис сообщений (plural, select, rich text) — [04-icu-messages.md](./04-icu-messages.md). Откуда берётся конфигурация (`request.ts`, плагин) — [01-setup.md](./01-setup.md). Переводы в Server Actions и zod-валидации — [12-server-actions.md](./12-server-actions.md).
 
+Замеры в этой главе сделаны на Next.js 16.5.3 и next-intl 4.17.5.
+
 ## Какой API где
 
 | Где вызываешь | API | Пример в шаблоне |
@@ -11,9 +13,10 @@
 | `async` Server Component, `generateMetadata` | `await getTranslations('ns')` из `next-intl/server` | [about/page.tsx](../src/app/[locale]/about/page.tsx) |
 | Не-async Server Component | `useTranslations('ns')` из `next-intl` | [[locale]/not-found.tsx](../src/app/[locale]/not-found.tsx) |
 | Client Component (`'use client'`) | `useTranslations('ns')`, но namespace должен быть в ближайшем `NextIntlClientProvider` | [PluralsPlayground.tsx](../src/app/[locale]/demo/plurals/_components/PluralsPlayground.tsx), [ContactForm.tsx](../src/features/contact/ui/ContactForm.tsx), [error.tsx](../src/app/[locale]/error.tsx) |
-| Server Action, Route Handler, `opengraph-image` | `await getTranslations({ locale, namespace })` с явной локалью | [actions.ts](../src/features/contact/api/actions.ts), [opengraph-image.tsx](../src/app/[locale]/opengraph-image.tsx) |
+| Server Action, Route Handler, `opengraph-image` | `await getTranslations({ locale, namespace })` с явной локалью | [actions.ts](../src/features/contact/api/actions.ts), [rss.xml/route.ts](../src/app/[locale]/blog/rss.xml/route.ts), [opengraph-image.tsx](../src/app/[locale]/opengraph-image.tsx) |
+| Письмо, cron, воркер очереди, unit-тест | `createTranslator` из `next-intl` и `loadMessages` | [confirmation-email.ts](../src/features/contact/api/confirmation-email.ts) |
 
-Функция `t` одинакова везде: ключ, необязательные аргументы ICU и методы `t.rich`, `t.markup`, `t.raw`, `t.has` (см. [04-icu-messages.md](./04-icu-messages.md)).
+Функция `t` одинакова везде: ключ, необязательные аргументы ICU и методы `t.rich`, `t.markup`, `t.raw`, `t.has` (см. [04-icu-messages.md](./04-icu-messages.md)). Внутри `'use cache'` серверные API тоже работают: локаль сама попадает в ключ кеша.
 
 ### `useTranslations` — не только клиентский хук
 
@@ -26,7 +29,7 @@ export default function NotFound() {
   const t = useTranslations('notFound')
 ```
 
-[[locale]/not-found.tsx](../src/app/[locale]/not-found.tsx) не помечен `'use client'`, поэтому рендерится на сервере, и namespace `notFound` в браузер не уходит: из сообщений там только `error` из layout. Готовый текст 404 при этом приходит в RSC payload, а не в HTML: так Next.js 16.4.3 отвечает на `notFound()` во время запроса ([09-error-pages.md](./09-error-pages.md#как-выглядит-ответ-404)).
+[[locale]/not-found.tsx](../src/app/[locale]/not-found.tsx) не помечен `'use client'`, поэтому рендерится на сервере, и namespace `notFound` в браузер не уходит: из сообщений там только `error` из layout. Готовый текст 404 при этом приходит в RSC payload, а не в HTML: так Next.js отвечает на `notFound()` под `[locale]` ([09-error-pages.md](./09-error-pages.md#как-выглядит-ответ-404)).
 
 Соглашение шаблона: страницы и layout — `async` и используют `getTranslations`; `useTranslations` в Server Component встречается там, где компонент естественно не-async. Это стиль, а не техническое требование. Документация next-intl прямо говорит, что догматично выбирать одно из двух не нужно, и по производительности они взаимозаменяемы.
 
@@ -34,17 +37,7 @@ export default function NotFound() {
 
 ## Локаль без `params`
 
-Локаль для `getTranslations`, `getLocale`, `getFormatter` берётся в [src/shared/i18n/request.ts](../src/shared/i18n/request.ts) из `next/root-params`: `[locale]` — сегмент root layout, его значение доступно любому Server Component, в том числе при статическом рендеринге.
-
-```ts
-  if (!locale) {
-    // The value of the [locale] segment of the root layout. Works during
-    // static rendering — no setRequestLocale needed in pages/layouts.
-    const param = await rootParams.locale()
-    if (!hasLocale(routing.locales, param)) notFound()
-    locale = param
-  }
-```
+Локаль для `getTranslations`, `getLocale`, `getFormatter` берётся в [src/shared/i18n/request.ts](../src/shared/i18n/request.ts) из `next/root-params`: `[locale]` — сегмент root layout, его значение доступно любому Server Component, в том числе при статическом рендеринге ([01-setup.md](./01-setup.md#откуда-берётся-локаль)).
 
 Поэтому `generateMetadata` и страницы не читают `params` ради локали и не передают её явно:
 
@@ -59,7 +52,7 @@ export async function generateMetadata() {
 }
 ```
 
-Старый паттерн `getTranslations({ locale, namespace })` в `generateMetadata` нужен был ради статического рендеринга вместе с `setRequestLocale`. С `next/root-params` next-intl рекомендует убрать оба. `setRequestLocale` помечен deprecated, в шаблоне его нет. Подробности — в [02-app-router.md](./02-app-router.md).
+Явный `getTranslations({ locale, namespace })` в `generateMetadata` и `setRequestLocale` — паттерн времён до `next/root-params`. next-intl рекомендует убрать оба. Подробности — в [02-app-router.md](./02-app-router.md#setrequestlocale-и-requestlocale-больше-не-нужны).
 
 **Явная локаль нужна в четырёх случаях** — три первых там, где root params недоступны:
 
@@ -70,11 +63,11 @@ export async function generateMetadata() {
   ```
 
   Полный разбор — в [12-server-actions.md](./12-server-actions.md).
-- **Route Handlers** — поддержку в Next.js обещают позже.
+- **Route Handlers** — поддержку в Next.js обещают позже. Образец — RSS: локаль приходит из `params` и проверяется `hasLocale`.
 - **Metadata image routes** (`opengraph-image.tsx`, `generateImageMetadata`) ведут себя как Route Handlers. Локаль берётся из `params`, см. [07-metadata-seo.md](./07-metadata-seo.md).
 - **Несколько локалей в одном рендере**, например список «этот текст на всех языках». Это редкий случай.
 
-Явный `locale` проходит в `getRequestConfig` как аргумент и перекрывает root param — ветка `if (!locale)` выше.
+Явный `locale` проходит в `getRequestConfig` как аргумент и перекрывает root param.
 
 ## Namespace'ы и ключи
 
@@ -110,9 +103,9 @@ const NAV_ITEMS = [
 
 ### Что получает клиент
 
-`NextIntlClientProvider`, отрендеренный из Server Component, **наследует** из `request.ts` `locale`, `messages`, `now`, `timeZone` и `formats`. Без пропа `messages` клиент получает **весь словарь**. Это поведение по умолчанию.
+`NextIntlClientProvider`, отрендеренный из Server Component, **наследует** из `request.ts` `locale`, `messages`, `timeZone` и `formats` (и `now`, если он там задан; в шаблоне — нет). Без пропа `messages` клиент получает **весь словарь**. Это поведение по умолчанию.
 
-Всё, что передано провайдеру, сериализуется в RSC payload. При первой загрузке Next.js встраивает его прямо в HTML страницы, при клиентской навигации он приходит в RSC-ответе. Это данные, а не JS-бандл. Документация next-intl связывает их объём с Total Blocking Time и INP и советует сначала измерять, потом оптимизировать. Для масштаба: весь `ru.json` шаблона — около 5,6 КБ (≈2,2 КБ gzip). На таком объёме выигрыш от выборки невелик, но он растёт вместе со словарём, а паттерн остаётся тем же.
+Всё, что передано провайдеру, сериализуется в RSC payload. При первой загрузке Next.js встраивает его прямо в HTML страницы, при клиентской навигации он приходит в RSC-ответе. Это данные, а не JS-бандл. Документация next-intl связывает их объём с Total Blocking Time и INP и советует сначала измерять, потом оптимизировать. Для масштаба: весь `ru.json` шаблона — около 6 КБ (2,3 КБ gzip). Если отдать его целиком, HTML главной `/ru` вырастает с 19,1 до 24,8 КБ (с 4,5 до 6,3 КБ gzip), и так на каждой странице. На таком объёме выигрыш от выборки невелик, но он растёт вместе со словарём, а паттерн остаётся тем же.
 
 ### Четыре варианта — по убыванию выгоды для производительности
 
@@ -131,7 +124,7 @@ const NAV_ITEMS = [
    ```
 
    Так же устроены `ErrorTrigger label={t('trigger')}` на [/demo/errors](../src/app/[locale]/demo/errors/page.tsx) и `Toaster containerAriaLabel={t('notifications')}` в layout. Бонус для `LangSwitcher`: нативные имена языков считает `Intl.DisplayNames` один раз на сервере, поэтому ICU-данные Node и браузера не могут разойтись при гидрации.
-2. **Перенести состояние на сервер** (search params, cookie, БД). Сервер перерендерит переведённый текст сам. В шаблоне не используется, но для пагинации и фильтров это часто лучший вариант: состояние заодно живёт в URL.
+2. **Перенести состояние на сервер** (search params, cookie, БД). Сервер перерендерит переведённый текст сам. В шаблоне не используется, но для пагинации и фильтров это часто лучший вариант: состояние заодно живёт в URL. С Cache Components компонент, который читает `searchParams` или cookie, ставь под `<Suspense>`.
 3. **Вложенный провайдер с выборкой namespace'ов** — когда Client Component сам форматирует строки с динамическими аргументами. В шаблоне это [`ClientMessages`](../src/shared/i18n/ClientMessages.tsx), он стоит на странице рядом с островком:
 
    ```tsx
@@ -167,15 +160,15 @@ e2e-тест это фиксирует ([tests/e2e/i18n.spec.ts](../tests/e2e/i1
 
 Документация next-intl: пропсы провайдера атомарны, `messages` при вложении **не мержатся**. Поэтому внутри `<ClientMessages namespaces={['contactForm']}>` Client Components видят только `contactForm`; namespace `error` из layout там недоступен. Для `error.tsx` это не проблема: граница ошибок стоит выше страницы и живёт в провайдере layout. Если островку нужны два namespace'а, перечисли оба, например `namespaces={['contactForm', 'common']}`.
 
-`locale`, `timeZone`, `now` и `formats` вложенный провайдер, как и провайдер layout, наследует из `request.ts`. Поэтому [LiveRelativeTime](../src/app/[locale]/demo/formats/_components/LiveRelativeTime.tsx) на `/demo/formats` обходится без своего `ClientMessages`: `useFormatter` и `useNow` сообщения не нужны, хватает провайдера layout.
+`locale`, `timeZone` и `formats` вложенный провайдер, как и провайдер layout, наследует из `request.ts`. Поэтому [LiveRelativeTime](../src/app/[locale]/demo/formats/_components/LiveRelativeTime.tsx) на `/demo/formats` обходится без своего `ClientMessages`: `useFormatter` и `useNow` сообщения не нужны, хватает провайдера layout.
 
 ```tsx
-<Suspense fallback={null}>
+<Suspense fallback={format.dateTime(SAMPLE_DATE, 'long')}>
   <LiveRelativeTime date={SAMPLE_DATE} />
 </Suspense>
 ```
 
-Про `now` из `request.ts` и согласованную гидратацию относительного времени — [05-formatting.md](./05-formatting.md).
+`<Suspense>` здесь обязателен: островок рисует только браузер, а в HTML попадает fallback. Без границы сборка падает. Подробнее — [05-formatting.md](./05-formatting.md#живое-время-usenow-в-клиентском-островке).
 
 ### Ошибки и fallback на клиенте
 
@@ -183,76 +176,91 @@ e2e-тест это фиксирует ([tests/e2e/i18n.spec.ts](../tests/e2e/i1
 
 | Где | Что видит пользователь | Что в логе |
 |---|---|---|
-| Server Component | dev: `[!ns.key]`, prod: `ns.key` (наш `getMessageFallback`) | `[next-intl] Missing message: …` (наш `onError`) |
-| Client Component | `ns.key` (дефолт next-intl) | дефолтный `console.error` с `MISSING_MESSAGE` |
+| Server Component | dev: `[!ns.key]`, prod: `ns.key` (наш `getMessageFallback`) | `[next-intl] Missing message: …` (наш `onError`): у статической страницы — в логе сборки |
+| Client Component | `ns.key` (дефолт next-intl) | дефолтный `console.error` с `MISSING_MESSAGE`: в логе сборки и в консоли браузера |
+
+`next build` при этом завершается успешно, поэтому на сборку как на проверку не рассчитывай.
 
 Нужна та же обработка на клиенте — добавь `'use client'`-провайдер с этими функциями и рендери его внутри серверного `NextIntlClientProvider`. Так делает пример `IntlErrorHandlingProvider` в документации next-intl (configuration → NextIntlClientProvider). Функции придётся вынести в модуль без серверных импортов. В шаблоне такого провайдера нет.
 
-Забытый namespace в `ClientMessages` ловит e2e: фикстура валит тест на любой `console.error`, а тест обходит все 8 маршрутов шаблона в каждой локали ([tests/e2e/i18n.spec.ts](../tests/e2e/i18n.spec.ts)). Статической проверки «какому клиентскому компоненту какой namespace нужен» нет. Документация next-intl признаёт, что выборку сейчас делают по знанию реализации, а автоматический tree-shaking сообщений пока в исследовании.
+Забытый namespace в `ClientMessages` ловит e2e: фикстура валит тест на любой `console.error`, а тест открывает каждый маршрут шаблона в каждой локали ([tests/e2e/i18n.spec.ts](../tests/e2e/i18n.spec.ts)). Статической проверки «какому клиентскому компоненту какой namespace нужен» нет. Документация next-intl признаёт, что выборку сейчас делают по знанию реализации, а автоматический tree-shaking сообщений пока в исследовании.
 
 ## Fallback на `defaultLocale`
 
-Ключ есть в `en.json`, но пропущен в `ru.json` — на `/ru` будет английский текст, а не путь ключа. **Это не дефолт next-intl**: библиотека берёт ровно те сообщения, что вернул `request.ts`, а в её документации это один файл активной локали. Fallback включён в `loadMessages`:
+Ключ есть в `en.json`, но пропущен в `ru.json` — на `/ru` будет английский текст, а не путь ключа. **Это не дефолт next-intl**: библиотека берёт ровно те сообщения, что вернул `request.ts`, а в её документации это один файл активной локали. Fallback включён в `loadMessages` из [load-messages.ts](../src/shared/i18n/load-messages.ts):
 
 ```ts
-async function loadMessages(locale: string) {
-  const messages: Messages = (await import(`./messages/${locale}.json`)).default
+export async function loadMessages(locale: Locale): Promise<Messages> {
+  const messages = (await import(`./messages/${locale}.json`)).default
   if (locale === routing.defaultLocale) return messages
 
-  const fallback: Messages = (
-    await import(`./messages/${routing.defaultLocale}.json`)
-  ).default
-  return deepMerge(fallback, messages)
+  const fallback = (await import(`./messages/${routing.defaultLocale}.json`)).default
+  return mergeMessages(fallback, messages) as Messages
 }
 ```
 
-`deepMerge` рекурсивный, поэтому fallback работает по ключам, а не по namespace'ам: частично переведённый namespace не теряет соседние ключи. Слить словарь локали по умолчанию с текущим документация next-intl и предлагает для локалей, которые заведомо переведены не полностью. Как именно сливать, она не уточняет, рекурсивный merge — решение шаблона.
+`mergeMessages` рекурсивный, поэтому fallback работает по ключам, а не по namespace'ам: частично переведённый namespace не теряет соседние ключи. Это закреплено в [tests/unit/messages.test.ts](../tests/unit/messages.test.ts). Слить словарь локали по умолчанию с текущим документация next-intl и предлагает для локалей, которые заведомо переведены не полностью. Как именно сливать, она не уточняет, рекурсивный merge — решение шаблона.
 
 Следствия:
 
 - непереведённый ключ тихо показывается по-английски, без ошибки. Ловить такие пропуски — задача `npm run check:translations`, он падает на любом расхождении ключей ([14-testing.md](./14-testing.md));
+- пустая строка — это значение, fallback к ней не применяется. Её ловит та же проверка;
 - `onError` с `MISSING_MESSAGE` срабатывает, только когда ключа нет и в `en.json`. Это всегда баг (опечатка или динамический ключ), поэтому шаблон логирует его `console.error` во всех окружениях, а не только в dev;
-- `ClientMessages` берёт namespace'ы из уже смёрженного словаря, так что fallback работает и на клиенте.
+- `ClientMessages` берёт namespace'ы из уже смёрженного словаря, так что fallback работает и на клиенте;
+- письма и скрипты загружают словарь той же функцией и получают тот же fallback.
 
-Не нужен fallback — убери merge, и вернётся поведение next-intl по умолчанию: путь ключа вместо текста (на сервере в dev — `[!ns.key]`, см. таблицу выше) и `MISSING_MESSAGE` в логе.
+Не нужен fallback — верни из `loadMessages` один `messages`, и сработает поведение next-intl по умолчанию: путь ключа вместо текста (на сервере в dev — `[!ns.key]`, см. таблицу выше) и `MISSING_MESSAGE` в логе.
+
+## Переводы вне Next.js
+
+Письмо, cron, воркер очереди и unit-тест работают без рендера Next.js. `getTranslations` в обычном Node бросает ошибку, а `request.ts` даже не импортируется: `next/root-params` — модуль, который подставляет сборщик Next.js («This module is a placeholder for 'next/root-params' and should be replaced by the compiler»). Поэтому загрузчик словаря лежит отдельно от `request.ts`, а переводит `createTranslator` — функция next-intl, которой не нужен ни запрос, ни провайдер. Так собрано письмо-подтверждение для формы контактов, [confirmation-email.ts](../src/features/contact/api/confirmation-email.ts):
+
+```ts
+export async function buildConfirmationEmail(locale: Locale, receivedAt: Date) {
+  const t = createTranslator({
+    locale,
+    messages: await loadMessages(locale),
+    namespace: 'contactEmail',
+    // Nothing comes from request.ts here. Without them the date below would be
+    // in the zone of the server and in the built-in ICU style.
+    formats,
+    timeZone: TIME_ZONE,
+    // Better a failed job than an email with a message key instead of the text.
+    onError(error) {
+      throw error
+    },
+  })
+  const body = t.markup('body', {
+    date: receivedAt,
+    p: (chunks) => `<p>${chunks}</p>`,
+    // Always with the locale prefix, also for the default locale: /en makes the
+    // proxy store the language and drop the prefix, while a bare / would open
+    // in the language of the recipient's browser.
+    link: (chunks) => `<a href="${absoluteUrl(`/${locale}`)}">${chunks}</a>`,
+    // t.markup doesn't escape values: escape user input before passing it here.
+  })
+```
+
+Одна и та же функция работает в Server Action и в обычном Node: из запроса ей ничего не нужно. Локаль — это язык получателя, а не того, кто вызвал API: бери её из профиля или из данных задачи и проверяй через `hasLocale(routing.locales, user.locale)` с откатом на `routing.defaultLocale` — в базе может лежать язык, которого на сайте уже нет.
+
+Чем это отличается от страницы:
+
+- **`createTranslator` ничего не берёт из `request.ts`.** Без `timeZone` дата форматируется в поясе сервера, без `formats` — встроенными стилями ICU, а не твоими `long` и `short`. На сервере в UTC сообщение `{date, date, long}` для `2026-03-15T22:30Z` даёт 15 марта, а с `timeZone: 'Europe/Kyiv'` — 16 марта. Поэтому `formats` и `TIME_ZONE` лежат отдельно, в [formats.ts](../src/shared/i18n/formats.ts): страницы берут их через `request.ts`, письмо — напрямую. Для дат вне сообщений есть `createFormatter`.
+- **`onError` нужно задать.** По умолчанию пропущенный ключ печатает ошибку, и человек получает письмо с текстом `contactEmail.subject`.
+- **`t.markup` не экранирует значения.** `{name}` со значением `<script>` попадёт в HTML как есть. Экранируй ввод до вызова, как `escapeXml` в [rss.xml/route.ts](../src/app/[locale]/blog/rss.xml/route.ts).
+- **Ссылки — абсолютные и всегда с префиксом локали**, даже для `en`: `/en` proxy превратит в `/` и запомнит язык, а голый `/` откроется на языке браузера получателя.
+- **`lang` и `dir` у письма свои**: `<html lang dir>` со значением из `TEXT_DIRECTION`.
+- **Запуск.** Импорты в шаблоне без расширений и с алиасом `@/`, поэтому голый `node` файл не загрузит. Нужен `tsx` (так запускаются unit-тесты) или бандлер.
 
 ## Типобезопасность
 
 ### Ключи, локаль, форматы — `src/global.d.ts`
 
-```ts
-declare module 'next-intl' {
-  interface AppConfig {
-    Messages: typeof messages
-    Locale: (typeof routing.locales)[number]
-    // Makes named format strings ('short', 'currency', …) type-checked and
-    // autocompleted. `formats` is the single source of truth in request.ts.
-    Formats: typeof formats
-  }
-}
-```
-
-- **`Messages`** — ключи и namespace'ы от `en.json`, source of truth.
-- **`Locale`** — union выводится из `routing.locales`. Новая локаль в [routing.ts](../src/shared/i18n/routing.ts) расширяет тип сама. В коде тип импортируется из библиотеки: `import type { Locale } from 'next-intl'`. `useLocale()` и `getLocale()` возвращают `'en' | 'ru' | 'uk'`, а не `string`.
-- **`Formats`** — имена глобальных форматов в `format.dateTime(date, 'short')` проверяются и автодополняются ([05-formatting.md](./05-formatting.md)).
+Три типа выводятся из кода: `Messages` — ключи и namespace'ы `en.json`, `Locale` — union из `routing.locales`, `Formats` — имена глобальных форматов. Опечатка в ключе, коде локали или имени формата в `format.*` — ошибка компиляции. Файл и разбор — в [01-setup.md](./01-setup.md#6-srcglobaldts).
 
 ### Строгие ICU-аргументы — `createMessagesDeclaration`
 
-TypeScript выводит значения импортированного JSON как `string`, а не как литералы. Из `"Hello, {name}!"` он не узнает, что нужен `name`. next-intl обходит это генерацией декларации:
-
-```ts
-const withNextIntl = createNextIntlPlugin({
-  requestConfig: './src/shared/i18n/request.ts',
-  experimental: {
-    // Generates en.d.json.ts next to en.json (on dev/build/`next typegen`) so
-    // ICU arguments are strictly typed: t('items', { count: 'x' }) is a type
-    // error, and `{min, plural, …}` requires a number.
-    createMessagesDeclaration: './src/shared/i18n/messages/en.json',
-  },
-})
-```
-
-Плюс `"allowArbitraryExtensions": true` в [tsconfig.json](../tsconfig.json): этого требует документация next-intl. Без флага TypeScript 6.0 всё равно находит `en.d.json.ts` (видно в `tsc --traceResolution`), и `import type` в `global.d.ts` проходит. Но обычный импорт `en.json`, как в [tests/e2e/i18n.spec.ts](../tests/e2e/i18n.spec.ts), падает с `TS6263: … but '--allowArbitraryExtensions' is not set`, так что флаг нужен. Что это ловит (проверено `tsc` на сообщениях шаблона):
+TypeScript выводит значения импортированного JSON как `string`, а не как литералы. Из `"Hello, {name}!"` он не узнает, что нужен `name`. next-intl обходит это генерацией декларации `en.d.json.ts`. Как её включить (опция плагина, `allowArbitraryExtensions`, скрипт `typecheck`) — в [01-setup.md](./01-setup.md#5-плагин-nextconfigts). Что она ловит (проверено `tsc` на сообщениях шаблона):
 
 ```ts
 const t = useTranslations('plurals')
@@ -282,20 +290,17 @@ t.rich('terms', { link: (chunks) => chunks })
 
 Практическое следствие: простой `{min}` типизируется как `string`, и `t('messageTooShort', { min: 10 })` не скомпилируется. Поэтому ошибки формы написаны как `{min, plural, …}`: тип становится числовым, а форма слова — правильной для ru/uk ([04-icu-messages.md](./04-icu-messages.md#плюралы-en--ru--uk)).
 
-**Грабли с генерацией:**
-
-- `en.d.json.ts` генерируют `next dev`, `next build` и `next typegen`. Файл в `.gitignore`, поэтому в чистом клоне и в CI его нет, и голый `tsc --noEmit` молча проверит аргументы по «рыхлым» типам. Отсюда скрипт `"typecheck": "next typegen && tsc --noEmit --incremental false"`. `next typegen` заодно генерирует типы маршрутов (`LayoutProps`, `PageProps`, `next/root-params`).
-- Опция находится под `experimental` — следи за changelog next-intl при обновлениях.
+**Грабли с генерацией.** `en.d.json.ts` в git не лежит. В чистом клоне и в CI его нет, и голый `tsc --noEmit` молча проверит аргументы по «рыхлым» типам. Поэтому проверяй типы через `npm run typecheck`: он начинает с `next typegen`. Опция находится под `experimental` — следи за changelog next-intl при обновлениях.
 
 **Чего типы не дают:** проверки, что `ru.json` и `uk.json` содержат те же ключи, аргументы и plural-категории, что `en.json`. Типы смотрят только на `en.json`. Паритет проверяет `npm run check:translations` ([14-testing.md](./14-testing.md)).
 
 ## Опционально: прекомпиляция сообщений
 
-`experimental.messages.precompile` компилирует ICU-сообщения на этапе сборки в компактное JSON-представление. ICU-парсер из бандла уходит, его место занимает рантайм `icu-minify` примерно на 650 байт. По замерам next-intl это примерно −9 КБ сжатого JS, плюс форматирование ускоряется. На этом шаблоне клиентский JS `/ru/demo/plurals` с опцией тоже стал меньше на ≈9 КБ gzip. В шаблоне опция **не включена**:
+`experimental.messages.precompile` компилирует ICU-сообщения на этапе сборки в компактное JSON-представление. ICU-парсер из бандла уходит, его место занимает рантайм `@eloqnt/icu-minify` примерно на 650 байт. На этом шаблоне клиентский JS стал меньше на 8,7 КБ gzip на каждой странице (209,3 → 200,5 КБ). В шаблоне опция **не включена**:
 
 - она экспериментальная, и официальный example next-intl её тоже не включает;
-- `t.raw` с ней не работает. Это ещё одна причина не хранить массивы в сообщениях ([04-icu-messages.md](./04-icu-messages.md#массивы-необязательные-ключи-traw-и-thas));
-- после импорта сообщения — уже не ICU-строки, а скомпилированное представление: `Hello {name}!` превращается в `["Hello ", ["name"], "!"]`, простые строки остаются строками. Код, который читает или трансформирует исходные строки сообщений в рантайме, сломается.
+- `t.raw` с ней не работает, и заметить это легко только в dev: там вызов бросает «`t.raw` is not supported when messages are precompiled». В production он молча возвращает скомпилированный массив: `["Привет, ",["name"],"!"]`. Это ещё одна причина не хранить массивы в сообщениях ([04-icu-messages.md](./04-icu-messages.md#массивы-необязательные-ключи-traw-и-thas));
+- компилируются только сообщения, которые приходят через `import()`. Словарь из CMS, TMS или с CDN остаётся строками, и пользователь увидит сырой ICU: `Hello {name}!`. Такие сообщения компилируй сам функцией `compile` из `@eloqnt/icu-minify/compile` ([пример в документации](https://next-intl.dev/docs/usage/plugin#precompile-runtime-messages)). Пакет добавь в зависимости той версии, от которой зависит next-intl (`npm ls @eloqnt/icu-minify`, для 4.17.5 — `^4.16.1`).
 
 Если решишь включить, добавь в `experimental` плагина (пример):
 
@@ -308,13 +313,15 @@ messages: {
 },
 ```
 
-Loader обрабатывает JSON, импортированный через `import()`, — именно так грузит `loadMessages`. В проверке на этом шаблоне сборка проходила, а per-key fallback через `deepMerge` продолжал работать.
+Per-key fallback и письмо через `createTranslator` внутри Next.js продолжают работать. Воркер, который запускается вне сборки Next.js, получает обычные строки и форматирует их обычным парсером.
 
-Ещё одна экспериментальная альтернатива — `useExtracted`: ключи генерируются из текста в исходниках, а `en.json` пишется автоматически. Это другая модель работы со словарями, в шаблоне не используется.
+### `useExtracted` стирает словари
+
+Ещё одна экспериментальная модель — `useExtracted`: ключи генерируются из текста в исходниках, а каталоги всех локалей пишет сам плагин. В шаблоне не используется. **Не включай `extract: true` поверх существующей папки с переводами.** Плагин синхронизирует каталоги с кодом и удаляет всё, чего нет в вызовах `useExtracted`/`getExtracted`. Один `next build` оставил в `en.json`, `ru.json` и `uk.json` по единственному извлечённому ключу (в `ru` и `uk` — с пустой строкой), остальные переводы стёрты, а сборка завершилась успешно. Пробуй на отдельной папке (`extract.path`) и с закоммиченными словарями.
 
 ## Чек-лист при добавлении перевода
 
 1. Ключ — в `en.json`, затем в `ru.json` и `uk.json` с теми же аргументами и тегами.
 2. Компонент async → `getTranslations`; не-async серверный → `useTranslations`.
 3. Client Component? Сначала попробуй передать готовый текст пропом. Если нужен `t()` на клиенте — добавь namespace в `<ClientMessages>` на странице.
-4. `npm run check:translations && npm run typecheck`, затем `npm run build` и `npm run test:e2e` (e2e идут по production-сборке).
+4. `npm run check:translations && npm run typecheck && npm run test:unit`, затем `npm run build` и `npm run test:e2e` (e2e идут по production-сборке).

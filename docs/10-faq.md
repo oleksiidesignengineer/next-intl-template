@@ -1,6 +1,6 @@
 # FAQ и грабли
 
-Короткие ответы на вопросы, которые возникают при внедрении, и грабли, на которые наступили при сборке этого шаблона. Подробности — по ссылкам в каждом ответе. Сниппеты с комментарием `// Example` — образцы для твоего проекта, в шаблоне их нет; остальные — выдержки из кода шаблона.
+Короткие ответы на вопросы, которые возникают при внедрении, и грабли, которые легко собрать. Поведение проверено на Next.js 16.5.3 и next-intl 4.17.5. Подробности — по ссылкам в каждом ответе. Сниппеты с комментарием `// Example` — образцы для твоего проекта, в шаблоне их нет; остальные — выдержки из кода шаблона.
 
 - [Структура и рендеринг](#структура-и-рендеринг)
 - [Переводы на клиенте](#переводы-на-клиенте)
@@ -18,23 +18,24 @@
 Поэтому `<html>`/`<body>` есть ровно в трёх файлах:
 
 - [`src/app/[locale]/layout.tsx`](../src/app/[locale]/layout.tsx) — root layout, `lang` и `dir` берутся из локали;
-- [`src/app/global-not-found.tsx`](../src/app/global-not-found.tsx) — 404 для URL без маршрута среди тех, что пропускает matcher proxy (`/unknown.txt`). Включается флагом `experimental.globalNotFound`;
+- [`src/app/not-found.tsx`](../src/app/not-found.tsx) — английская 404 для путей, которые matcher proxy пропускает и у которых нет локали (`/api/foo`, `/unknown.txt`). Layout над ней нет, поэтому `<html lang="en">` она рендерит сама;
 - [`src/app/global-error.tsx`](../src/app/global-error.tsx) — заменяет root layout, когда падает он сам. `NextIntlClientProvider` находится ниже, поэтому next-intl там недоступен и текст захардкожен на английском.
 
-Четвёртый файл без layout, [`src/app/not-found.tsx`](../src/app/not-found.tsx), ловит `notFound()` из `request.ts` (`/api/x`) и `<html>` не рендерит: Next.js оборачивает его в свой документ, а вложенный `<html>` в dev ломает гидратацию. `/xx/about` ни в один корневой файл не попадает: proxy считает его путём без префикса, и запрос получает локализованную 404.
+`/xx/about` ни в один корневой файл не попадает: proxy считает его путём без префикса, и запрос получает локализованную 404.
 
 Подробно — [02-app-router.md](./02-app-router.md) и [09-error-pages.md](./09-error-pages.md#какой-url-куда-попадает).
 
-### Почему не включён `cacheComponents`, хотя `create-next-app` его включает?
+### Что Cache Components меняют для локализации?
 
-`create-next-app` 16.4 по умолчанию пишет в `next.config` `cacheComponents: true` и `partialPrefetching: true`. Шаблон их не включает, как и официальный example next-intl. Включение проверено на копии шаблона, и оно стоит нескольких правок:
+`cacheComponents: true` и `partialPrefetching: true` — настройки, с которыми `create-next-app` 16.5 создаёт проект, и шаблон живёт с ними же. На локализованном сайте это задевает несколько мест:
 
-- убрать `now` из `request.ts` и `dynamicParams` из layout и OG-картинки;
-- добавить `'use cache'` в загрузчик шрифта OG;
-- смириться с soft 404 на неизвестный slug (ниже) или проверять slug в proxy;
-- разобраться с ошибками префетча после смены языка на default-локаль.
+- **Локали и slug.** `dynamicParams = false` не поддерживается. Неизвестную локаль отсекает `notFound()` в [`request.ts`](../src/shared/i18n/request.ts), а честный 404 на неизвестный slug даёт `ensureStatic` ([ниже](#неизвестный-slug-отдаёт-200-вместо-404)).
+- **Текущее время.** `new Date()` при пререндере роняет сборку, поэтому в `request.ts` нет `now` ([ниже](#сборка-падает-на-new-date-или-относительное-время-расходится-при-гидрации)).
+- **Cookie и заголовки.** В `request.ts` их читать нельзя, на странице — только под `<Suspense>` ([ниже](#сборка-падает-encountered-uncached-or-runtime-data-during-prerendering)).
+- **Навигация.** У `en` нет префикса, и роутеру нужен `optimisticRouting: false` ([ниже](#после-переключения-на-язык-по-умолчанию--404-префетчей-в-консоли)).
+- **OG-картинка.** Загрузчик шрифта помечен `'use cache'`, иначе картинка рендерится на каждый запрос.
 
-Полный список и причины — [02-app-router.md](./02-app-router.md#cache-components).
+Полный разбор — [02-app-router.md](./02-app-router.md#cache-components).
 
 ### `useTranslations` падает: «not callable within an async component» или «No intl context found»
 
@@ -53,34 +54,28 @@ export default function NotFound() {
 
 Учти: не-async компонент без директивы становится клиентским, если его импортирует Client Component. Тогда ему тоже нужны сообщения на клиенте. Таблица целиком — в [03-translations.md](./03-translations.md).
 
-### Страницы вдруг стали динамическими (`ƒ` в выводе `next build`)
+### Сборка падает: «encountered uncached or runtime data during prerendering»
 
-Проверь два места:
+Текст ошибки: «`fetch(...)`, `cookies()`, `headers()`, `params`, `searchParams`, or `connection()` accessed outside of `<Suspense>` prevents the route from being prerendered». Если она называет одну страницу, та читает данные запроса вне `<Suspense>`: `cookies()`, `searchParams`, некешированный `fetch` или `params` маршрута без `generateStaticParams`. Если сразу много страниц, причина почти наверняка в `request.ts`: он выполняется при рендере каждой. Проверь три места:
 
-1. **`request.ts`.** Он выполняется при рендере любой страницы, поэтому `cookies()` или `headers()` в нём делают динамическим весь сайт. То же самое даёт деструктуризация устаревшего параметра `requestLocale`: это геттер, который читает `headers()`. Локаль бери из аргумента `locale` (явный override) и из `rootParams.locale()`, как в шаблоне:
+1. **`cookies()` или `headers()` в `getRequestConfig`.** Часовой пояс, тема, пользователь — всё это читай не в конфиге, а в маленьком компоненте под `<Suspense>` ([05-formatting.md](./05-formatting.md#часовой-пояс)).
+2. **`await requestLocale`.** Этот устаревший параметр читает `headers()`. Локаль бери из аргумента `locale` (явный override) и из `rootParams.locale()`, как в [`request.ts`](../src/shared/i18n/request.ts) шаблона.
+3. **`fetch` сообщений без `'use cache'`.** Как загружать словари из CMS — [ниже](#как-подключить-переводы-из-cms-или-tms).
 
-   ```ts
-   export default getRequestConfig(async ({ locale }) => {
-     // `locale` is an explicit override from the caller — e.g.
-     // getTranslations({ locale, namespace }) in a Server Action or Route
-     // Handler, where next/root-params is not available (Next.js plans support
-     // for Route Handlers only).
-     if (!locale) {
-       // The value of the [locale] segment of the root layout. Works during
-       // static rendering — no setRequestLocale needed in pages/layouts.
-       const param = await rootParams.locale()
-       if (!hasLocale(routing.locales, param)) notFound()
-       locale = param
-     }
-   ```
+Похожая ошибка «A required root parameter (locale) was not provided in generateStaticParams» значит, что в `[locale]/layout.tsx` нет `generateStaticParams`.
 
-2. **`generateStaticParams` в `[locale]/layout.tsx`.** Без него Next не знает значений `[locale]` на этапе сборки и не пререндерит страницы по локалям.
+Без Cache Components сборка с `cookies()`, `headers()` или `requestLocale` в конфиге проходит, но все страницы молча становятся динамическими: `ƒ` вместо `●` в выводе `next build`. Там хватает даже деструктуризации `requestLocale` без чтения. Если переносишь код со старым паттерном (`setRequestLocale` в каждой странице и `requestLocale` в `request.ts`), убери оба: с root params они не нужны.
 
-Если переносишь код со старым паттерном (`setRequestLocale` в каждой странице и `requestLocale` в `request.ts`), убери оба. `setRequestLocale` в next-intl deprecated, и с root params он не нужен. `requestLocale` — тот самый геттер из пункта 1.
+### `next dev` ругается на `<Suspense>`, а сборка проходит
+
+«Next.js encountered URL data during prerendering or a navigation» появляется, когда страница читает `params` вне `<Suspense>`, а `generateStaticParams` у маршрута есть. Это не ошибка рендера, а проверка мгновенной навигации, и делает её только `next dev`. С `searchParams` вне `<Suspense>` падает уже сборка (раздел выше). Выхода два:
+
+- `<Suspense>` вокруг куска, который зависит от данных запроса. Подходит виджетам, а не основному тексту: длинный текст под `<Suspense>` без JavaScript не виден ([02-app-router.md](./02-app-router.md#404-ensurestatic-и-instant));
+- `export const instant = false`. Так сделана страница поста [`blog/[slug]/page.tsx`](../src/app/[locale]/blog/[slug]/page.tsx): она целиком статическая, а мгновенный переход дают ссылки с `prefetch` в списке ([11-dynamic-routes.md](./11-dynamic-routes.md)).
 
 ### Где `next/root-params` недоступен и что будет, если забыть
 
-Root params читаются только в Server Components. Next.js явно не поддерживает их в Server Actions и Route Handlers (для последних поддержку обещают позже) и внутри `unstable_cache`. Metadata-маршруты картинок (`opengraph-image`) документация Next.js называет особыми Route Handlers, поэтому в [`[locale]/opengraph-image.tsx`](../src/app/[locale]/opengraph-image.tsx) локаль берётся из `params`. Server Action, который вызывает `getTranslations('ns')` без локали, падает с 500.
+Root params читаются только в Server Components и в функциях с `'use cache'`, которые они вызывают. Next.js не поддерживает их в Server Actions и в Route Handlers (для последних поддержку обещают позже). Metadata-маршруты картинок (`opengraph-image`) документация Next.js называет особыми Route Handlers, поэтому в [`[locale]/opengraph-image.tsx`](../src/app/[locale]/opengraph-image.tsx) локаль берётся из `params`. Server Action, который вызывает `getTranslations('ns')` без локали, отвечает `500`, а Route Handler с `generateStaticParams` роняет сборку: «used `import('next/root-params').locale()` inside a Route Handler».
 
 Решение — передать локаль явно. Тогда `request.ts` возьмёт её как override:
 
@@ -91,7 +86,9 @@ Root params читаются только в Server Components. Next.js явно
   const t = await getTranslations({ locale, namespace: 'contact.errors' })
 ```
 
-Откуда action берёт `requestedLocale` — в разделе про `.bind` ниже и в [12-server-actions.md](./12-server-actions.md).
+**`unstable_cache` ведёт себя хуже: ошибки не будет.** Прямой вызов `rootParams.locale()` в нём падает, а `getTranslations('ns')` молча отдаёт всем языкам перевод, который посчитан первым. Бери `'use cache'` или передавай локаль аргументом ([02-app-router.md](./02-app-router.md#unstable_cache-путает-языки)).
+
+Откуда action берёт `requestedLocale` — в разделе про `.bind` ниже и в [12-server-actions.md](./12-server-actions.md). Образец Route Handler — RSS-лента [`blog/rss.xml/route.ts`](../src/app/[locale]/blog/rss.xml/route.ts).
 
 ## Переводы на клиенте
 
@@ -123,7 +120,7 @@ Root params читаются только в Server Components. Next.js явно
 
 Две грабли:
 
-- **Вложенный `NextIntlClientProvider` заменяет `messages` родителя, а не сливается с ними.** Под `<ClientMessages namespaces={['contactForm']}>` namespace `error` из layout уже недоступен. Перечисляй все namespace, которые нужны поддереву. `locale`, `timeZone`, `now` и `formats` при этом наследуются из `request.ts`.
+- **Вложенный `NextIntlClientProvider` заменяет `messages` родителя, а не сливается с ними.** Под `<ClientMessages namespaces={['contactForm']}>` namespace `error` из layout уже недоступен. Перечисляй все namespace, которые нужны поддереву. `locale`, `timeZone` и `formats` при этом наследуются из `request.ts`.
 - **`onError` и `getMessageFallback` из `request.ts` работают только на сервере.** Функции не сериализуются, поэтому на клиенте действует поведение next-intl по умолчанию: `console.error` и текст `namespace.key`. e2e-фикстура валит тест на любой ошибке в консоли, и такие пропуски ловятся сами ([14-testing.md](./14-testing.md)).
 
 Если островку нужны одна-две строки, проще передать уже переведённый текст пропом. Так сделаны `LangSwitcher` (`label`, `options`) и `ErrorTrigger` (`label`).
@@ -150,7 +147,7 @@ Root params читаются только в Server Components. Next.js явно
 
 `pathname` взят из `next/navigation`. Он содержит префикс и локализованный сегмент (`/ru/o-nas`), и next-intl добавляет к нему новый префикс:
 
-- ru → uk: `/uk/ru/o-nas` — 404;
+- ru → uk: `/uk/ru/o-nas` — `404`;
 - ru → en: `/en/ru/o-nas` → `307` на `/ru/o-nas` — язык не сменился, ошибки нет.
 
 `usePathname` из `@/shared/i18n/navigation` возвращает канонический путь (`/about`). Для динамических маршрутов к нему нужны `params`, для сохранения query — `query`:
@@ -167,13 +164,21 @@ Root params читаются только в Server Components. Next.js явно
 
 Полный разбор — [06-navigation.md](./06-navigation.md).
 
+### После переключения на язык по умолчанию — 404 префетчей в консоли
+
+Клиентский роутер Next.js предсказывает маршрут URL, который ещё не запрашивал. О rewrite в proxy он не знает: после `/ru` он принимает `/about` без префикса за `[locale] = about`, и префетчи получают `404`. В проекте без Cache Components с открытым списком параметров хуже: быстрый клик по ссылке после смены языка оставлял пустую страницу.
+
+Лечит `experimental: { optimisticRouting: false }`, в [`next.config.ts`](../next.config.ts) шаблона он стоит. С ним в замере не было ни одного `404` и ни одной пустой страницы. При обновлении Next.js проверь, нужен ли он ещё.
+
+Проблема бывает только с `localePrefix: 'as-needed'`, с `'always'` её нет. Issue Next.js: [#96893](https://github.com/vercel/next.js/issues/96893), [#102906](https://github.com/vercel/next.js/issues/102906).
+
 ### `/about?tab=1` ведёт на `/ru/about?tab=1` вместо `/ru/o-nas?tab=1`
 
-next-intl сопоставляет с `pathnames` только pathname. Строка с query или hash не совпадает с ключом `/about`, и маппинг пропускается. [`@/shared/ui/Link`](../src/shared/ui/Link.tsx) и `localizePath` раскладывают такую строку в объект `{ pathname, query, hash }` через `splitHref` из [`shared/lib/href.ts`](../src/shared/lib/href.ts). В `router.push`/`redirect` из `@/shared/i18n/navigation` передавай объект сам: `{ pathname: '/about', query: { tab: '1' } }`.
+next-intl сопоставляет с `pathnames` только pathname. Строка с query или hash не совпадает с ключом `/about`, и маппинг пропускается. [`@/shared/ui/Link`](../src/shared/ui/Link.tsx) и `localizePath` раскладывают такую строку в объект `{ pathname, query, hash }` через `splitHref` из [`shared/lib/href.ts`](../src/shared/lib/href.ts). В `router.push`/`redirect` из `@/shared/i18n/navigation` передавай объект сам: `{ pathname: '/about', query: 'tab=1' }`. `query` может быть и строкой без `?`, и объектом.
 
 ### Почему `LangSwitcher` не использует `useSearchParams`
 
-На пререндеренной странице `useSearchParams` переводит клиентское дерево до ближайшего `<Suspense>` в клиентский рендер. Переключатель пропал бы из статического HTML. Query нужен только в момент смены, поэтому [`LangSwitcher`](../src/features/locale-switch/ui/LangSwitcher.tsx) читает `window.location.search` в `onChange`.
+На пререндеренной странице `useSearchParams` переводит клиентское дерево до ближайшего `<Suspense>` в клиентский рендер. Переключатель в шапке обёрнут в `<Suspense>`, поэтому сборка прошла бы, но `<select>` пропал бы из статического HTML. Query нужен только в момент смены, поэтому [`LangSwitcher`](../src/features/locale-switch/ui/LangSwitcher.tsx) читает `window.location.search` в `onChange`.
 
 ### Язык не запоминается после перезапуска браузера, а `/` уводит на прошлый язык
 
@@ -190,19 +195,16 @@ next-intl сопоставляет с `pathnames` только pathname. Стр�
 
 ## Даты и время
 
-### Hydration mismatch на относительном времени или застывшее «3 дня назад»
+### Сборка падает на `new Date()`, или относительное время расходится при гидрации
 
-`Date.now()` на сервере и на клиенте разный. Поэтому в [`request.ts`](../src/shared/i18n/request.ts) задан общий `now: new Date()`. Серверный рендер и клиентский провайдер (он наследует `now`) считают от одного момента, и гидрация совпадает.
+«Next.js encountered the unstable value `new Date()` while prerendering» — код читает текущее время при пререндере. В next-intl это `format.relativeTime(date)` без второго аргумента, `getNow()` и `now: new Date()` в `request.ts`.
 
-Но на статических страницах `now` — **время сборки**, а не запроса. Из этого следует:
-
-- `format.relativeTime(date)` без второго аргумента в Server Component показывает время относительно сборки, пока сайт не пересоберут. Передавай явную опорную дату, как в [`demo/formats`](../src/app/[locale]/demo/formats/page.tsx): `format.relativeTime(SAMPLE_DATE, SAMPLE_RANGE_END)`. Либо считай на клиенте.
-- `useNow()` без `updateInterval` всегда возвращает этот общий `now`. `useNow({ updateInterval })` начинает с него же и переключается на реальное время только на первом тике интервала. Первые `updateInterval` миллисекунд значение отсчитывается от сборки. Если это неприемлемо, бери короткий интервал или рисуй значение только после монтирования.
-
-Так устроен клиентский островок [`LiveRelativeTime`](../src/app/[locale]/demo/formats/_components/LiveRelativeTime.tsx) на `/demo/formats`:
+- **На сервере** передай опорную дату, как в [`demo/formats`](../src/app/[locale]/demo/formats/page.tsx): `format.relativeTime(SAMPLE_DATE, SAMPLE_RANGE_END)`. Нужно «2 дня назад» от сегодняшнего дня — считай внутри функции с `'use cache'` и `cacheLife('hours')`.
+- **На клиенте** — островок с `useNow` под `<Suspense>`, который рисует только браузер:
 
 ```tsx
 export function LiveRelativeTime({ date }: { date: Date }) {
+  use(browser())
   const format = useFormatter()
   const now = useNow({ updateInterval: 1000 })
 
@@ -210,7 +212,11 @@ export function LiveRelativeTime({ date }: { date: Date }) {
 }
 ```
 
-С `cacheComponents` `new Date()` в `request.ts` валит сборку: его придётся убрать, а клиентские островки с `useNow` обернуть в `<Suspense>`. Подробнее — [05-formatting.md](./05-formatting.md) и [02-app-router.md](./02-app-router.md).
+Без `use(browser())` островок безопасен только на полностью статической странице. Если на ней есть хоть один кусок с `cookies()` или `io()`, даже соседний, островок отрендерит и сервер, и к гидрации секунды успеют измениться: React error #418. Рецепты и замеры — [05-formatting.md](./05-formatting.md#относительное-время-и-now).
+
+### Hydration mismatch на дате или цене, причём только в Safari или только в Chrome
+
+Клиентский компонент форматирует значение дважды: на сервере по ICU Node, при гидрации по ICU браузера. Данные расходятся. `dateTime(date, 'short')` в ru — «15 мар. 2026 г.» в Node и «15 марта 2026 г.» в WebKit, гривна — «99,95 ₴» в Node и «99,95 грн.» в Chromium. Форматируй в Server Component и передавай островку готовую строку. Таблица расхождений — [05-formatting.md](./05-formatting.md#getformatter-и-useformatter).
 
 ### `{date, date, short}` в сообщении выглядит не так, как в документации ICU
 
@@ -218,9 +224,11 @@ export function LiveRelativeTime({ date }: { date: Date }) {
 
 ## Формы, Server Actions, ошибки и 404
 
-### Форма без JS зависает, сервер грузит CPU на 100% — `.bind` в Client Component
+### Форма без JS зависает, сервер грузит CPU на 100% — `.bind` рядом с `useActionState`
 
-Root params в Server Action недоступны, поэтому локаль приходит первым, привязанным аргументом. Привязывай её **в Server Component** (на странице) и передавай форме готовый action пропом, как в `contact/page.tsx` выше. Документация Next.js разрешает `.bind` и в Client Component. Но на Next.js 16.4 вызов `submitContact.bind(null, locale)` внутри `ContactForm` (вместе с `useActionState`) стабильно вешал отправку формы без JS: ответа нет, `next-server` уходит в 100% CPU и перестаёт отвечать на любые запросы. Привязанные аргументы проходят через клиент, поэтому action проверяет локаль через `hasLocale`. Отправку без JS проверяет e2e ([`forms-errors.spec.ts`](../tests/e2e/forms-errors.spec.ts)).
+Root params в Server Action недоступны, поэтому локаль приходит первым, привязанным аргументом. Привязывай её **в Server Component** (на странице) и передавай форме готовый action пропом, как в `contact/page.tsx` выше. Документация Next.js разрешает `.bind` и в Client Component. Но если `submitContact.bind(null, locale)` вызывается при рендере в том же компоненте, что и `useActionState`, отправка формы без JS вешает сервер: ответа нет, `next-server` занимает целое ядро CPU и перестаёт отвечать на любые запросы. Хватает одного такого POST. Причина — в [12-server-actions.md](./12-server-actions.md).
+
+Привязанные аргументы проходят через клиент, поэтому action проверяет локаль через `hasLocale`. Отправку без JS проверяет e2e ([`forms-errors.spec.ts`](../tests/e2e/forms-errors.spec.ts)).
 
 ### После ошибки валидации поля формы очищаются
 
@@ -236,7 +244,7 @@ React сбрасывает неконтролируемые поля `<form acti
 
 ### Кнопка «Try again» в `error.tsx` падает с `TypeError`
 
-Проп `unstable_retry` появился в Next.js 16.2. В 16.3 стабильным стал `retry`, а старое имя удалили без алиаса. В старой кнопке `unstable_retry` приходит как `undefined`, и клик падает с `TypeError`. Типизируй пропы из `next/error`, тогда tsc поймает такое переименование:
+Компонент ждёт проп `unstable_retry` из Next.js 16.2. С 16.3 он называется `retry`, алиаса нет: старое имя приходит как `undefined`, и клик падает. Типизируй пропы из `next/error`, тогда tsc поймает такое переименование:
 
 ```tsx
 export default function ErrorBoundary({ error, retry }: Pick<ErrorInfo, 'error' | 'retry'>) {
@@ -246,18 +254,25 @@ export default function ErrorBoundary({ error, retry }: Pick<ErrorInfo, 'error' 
 
 ### Неизвестный slug отдаёт `200` вместо `404`
 
-Статус фиксируется, когда начинается стрим ответа. Если `notFound()` срабатывает уже после этого, Next.js дорисует 404 с `<meta name="robots" content="noindex">`, но статус останется `200`. Это soft 404. Стрим начинается раньше проверки, если у маршрута есть `loading.tsx` или страница успела приостановиться под `<Suspense>`.
+Это soft 404. Статус фиксируется, когда начинается стрим ответа. С Cache Components и `partialPrefetching` Next.js сначала отдаёт оболочку страницы, и к моменту `notFound()` статус `200` уже ушёл. Первый запрос неизвестного slug получает `200` с `<meta name="robots" content="noindex">`, повторные — `404` из кеша.
 
-В шаблоне набор локалей и slug закрыт: в `[locale]/layout.tsx` стоит `export const dynamicParams = false`, и значение вне `generateStaticParams` — это `404` без рендера страницы (`/uk/blog/does-not-exist` проверяет e2e). Soft 404 появится в двух случаях:
+Шаблон отвечает `404` сразу благодаря экспорту в [`blog/[slug]/page.tsx`](../src/app/[locale]/blog/[slug]/page.tsx):
 
-- список slug открыт ради параметров из CMS (строку `dynamicParams = false` для этого убирают из layout, см. [11-dynamic-routes.md](./11-dynamic-routes.md#много-постов)), и страница проверяет slug через `notFound()` уже после начала стрима;
-- включён `cacheComponents`. С ним `dynamicParams` не поддерживается, и первый запрос неизвестного slug получает `200` с `noindex` (повторные — `404` из кеша).
+```tsx
+export const ensureStatic = 'navigation'
+```
 
-Если в таком режиме нужен настоящий `404`, проверяй slug до рендера — в proxy (rewrite на not-found или `404`-ответ). Так советует документация Next.js. Как встроить свою логику в proxy рядом с next-intl — [01-setup.md](./01-setup.md).
+Next.js тогда ждёт готовую статическую страницу. Список slug может оставаться открытым, но маршрут не должен читать данные запроса, а `generateStaticParams` обязан вернуть хотя бы один элемент ([условия](./02-app-router.md#404-ensurestatic-и-instant)). Если данные запроса нужны, проверяй slug в proxy ([рецепт](./09-error-pages.md#когда-вместо-404-приходит-200)).
+
+В проекте без Cache Components `ensureStatic` роняет сборку, но статическая страница отвечает `404` и без него. Там берегись `loading.tsx` прямо в `[locale]/`: с ним `200` получают `/ru/foo` и `/xx/about` ([09-error-pages.md](./09-error-pages.md#если-cache-components-выключены)).
+
+### Пост опубликован, а его адрес всё ещё отдаёт `404`
+
+Адрес открыли до публикации, и 404 закешировалась, как обычная страница. Сбрось её вместе с постами: `revalidateTag('posts', { expire: 0 })` в вебхуке CMS. С профилем `'max'` старая 404 придёт ещё раз. Варианты и цена — в [11-dynamic-routes.md](./11-dynamic-routes.md#сброс-вебхук-cms).
 
 ### `curl` на 404 показывает пустой `<body>` — что-то сломано?
 
-Нет. На Next.js 16.4 404, построенная во время запроса, приходит оболочкой `<html id="__next_error__">` с пустым `<body>`, а разметку браузер рисует из RSC payload. Статус `404` и `noindex` в ответе есть, а полный HTML получает только пререндеренная `global-not-found` (`/unknown.txt`). Проверяй 404 в браузере, как e2e. Замеры — в [09-error-pages.md](./09-error-pages.md#как-выглядит-ответ-404).
+Нет. Любая 404 шаблона, от `/ru/foo` до `/unknown.txt`, приходит оболочкой `<html id="__next_error__">` с пустым `<body>`, а разметку браузер рисует из RSC payload. Статус `404` и `noindex` в ответе есть. Содержимое, `lang` и заголовок вкладки проверяй в браузере, как e2e. Замеры — в [09-error-pages.md](./09-error-pages.md#как-выглядит-ответ-404).
 
 ## Сообщения: организация, источники, новые локали
 
@@ -271,25 +286,32 @@ src/shared/i18n/messages/
   ru/  common.json  contact.json  …
 ```
 
-Каждый файл содержит целые namespace'ы (`contact.json` → `{ "contact": { … } }`). Тогда хватит обычного spread, как в документации next-intl. Второй `deepMerge` не нужен: межлокальный fallback по ключам уже делает `deepMerge` в [`request.ts`](../src/shared/i18n/request.ts), и он продолжит работать поверх собранного объекта.
+Каждый файл содержит целые namespace'ы (`contact.json` → `{ "contact": { … } }`). Тогда хватит обычного spread, как в документации next-intl. Fallback между локалями по ключам делает `mergeMessages` в [`load-messages.ts`](../src/shared/i18n/load-messages.ts), и он продолжит работать поверх собранного объекта.
 
 ```ts
-// Example — replaces `import(`./messages/${locale}.json`)` inside loadMessages.
+// Example — src/shared/i18n/load-messages.ts
 // Spread is shallow: namespaces must not repeat across files, or the later file wins.
-async function importLocale(locale: string): Promise<Messages> {
+async function importLocale(locale: Locale): Promise<Messages> {
   return {
     ...(await import(`./messages/${locale}/common.json`)).default,
     ...(await import(`./messages/${locale}/contact.json`)).default,
   }
 }
+
+export async function loadMessages(locale: Locale): Promise<Messages> {
+  const messages = await importLocale(locale)
+  if (locale === routing.defaultLocale) return messages
+  return mergeMessages(await importLocale(routing.defaultLocale), messages) as Messages
+}
 ```
 
-Что ещё поменять (проверено `next typegen` + `tsc` и production-сборкой: строгие ICU-аргументы, ключи и fallback по ключам работают):
+Что ещё поменять (проверено на копии шаблона: typecheck со строгими ICU-аргументами, unit, сборка и e2e-обход страниц проходят):
 
 - [`src/global.d.ts`](../src/global.d.ts): `Messages: typeof common & typeof contact` из `import type common from './shared/i18n/messages/en/common.json'` и остальных файлов;
 - [`next.config.ts`](../next.config.ts): `createMessagesDeclaration` принимает массив путей ко всем `en/*.json`;
+- [`.gitignore`](../.gitignore): маска `messages/*.d.json.ts` не видит подпапок, замени на `messages/**/*.d.json.ts`, а старый `en.d.json.ts` удали: пока он лежит на диске, tsc не заметит импортов удалённого `en.json`;
 - [`scripts/check-translations.ts`](../scripts/check-translations.ts): `loadLocale` читает `${locale}.json` — научи его собирать каталог;
-- [`tests/e2e/i18n.spec.ts`](../tests/e2e/i18n.spec.ts): импортирует `en.json` ради первых ключей namespace'ов — собери объект из новых файлов, иначе `tsc` упадёт на этом импорте.
+- [`tests/e2e/i18n.spec.ts`](../tests/e2e/i18n.spec.ts): импортирует `en.json` ради первых ключей namespace'ов — собери объект из новых файлов.
 
 ### Как подключить переводы из CMS или TMS?
 
@@ -298,87 +320,89 @@ async function importLocale(locale: string): Promise<Messages> {
 **UI-строки (вместо JSON в репозитории)** загружай в `loadMessages`. Определение локали в `getRequestConfig` при этом не меняется:
 
 ```ts
-// Example — loadMessages in src/shared/i18n/request.ts reading a remote source.
-async function loadMessages(locale: string): Promise<Messages> {
-  const response = await fetch(`https://cms.example.com/messages/${locale}`, {
-    next: { revalidate: 3600 },
-  })
+// Example — src/shared/i18n/load-messages.ts reading a remote source
+async function fetchMessages(locale: Locale): Promise<Messages> {
+  const response = await fetch(`${process.env.CMS_URL}/messages/${locale}`)
   if (!response.ok) throw new Error(`Messages for "${locale}": HTTP ${response.status}`)
   return response.json()
 }
+
+export async function loadMessages(locale: Locale): Promise<Messages> {
+  const messages = await fetchMessages(locale)
+  if (locale === routing.defaultLocale) return messages
+  return mergeMessages(await fetchMessages(routing.defaultLocale), messages) as Messages
+}
 ```
 
-- Без опций кеша `fetch` на статическом маршруте выполняется один раз, при `next build`. В dev и на динамических маршрутах он выполняется на каждый запрос. Чтобы тексты обновлялись без деплоя, нужен `next: { revalidate }`. Учти: `revalidate` у `fetch` понижает интервал ревалидации всего маршрута, а `request.ts` вызывается почти на каждой странице.
+Кеш добавь в `request.ts`. `cacheLife` и `cacheTag` работают только внутри Next.js, а `loadMessages` нужен ещё письмам, cron и тестам:
+
+```ts
+// Example — src/shared/i18n/request.ts; `messages: await getCachedMessages(locale)` in the config
+import { cacheLife, cacheTag } from 'next/cache'
+import type { Locale } from 'next-intl'
+
+async function getCachedMessages(locale: Locale) {
+  'use cache'
+  cacheLife('hours')
+  cacheTag('messages')
+  return loadMessages(locale)
+}
+```
+
+- Без `'use cache'` сборка падает: «encountered uncached or runtime data». С ним все страницы остаются статическими.
+- Срок кеша словаря становится сроком каждой страницы: с `cacheLife('hours')` сервер отвечает `Cache-Control: s-maxage=3600, stale-while-revalidate=82800`.
+- Чтобы новый перевод не ждал час, CMS дёргает webhook — Route Handler, который проверяет секрет и вызывает `revalidateTag('messages', 'max')`. Проверено: первый запрос после него ещё получает старый текст, следующий — новый. Если CMS в этот момент лежит, посетители продолжают видеть старые страницы с `200`.
 - Тип `Messages` выводится из локального `en.json`. Держи выгрузку из CMS в репозитории как контракт и гоняй по ней `check:translations`, иначе ключи и ICU-аргументы никто не проверит.
-- Сохрани fallback на default-локаль (`deepMerge`) и не глотай ошибку CMS: лучше упавшая сборка, чем сайт с ключами вместо текста.
+- Не глотай ошибку CMS: лучше упавшая сборка, чем сайт с ключами вместо текста.
 
 **Контент страниц** (статьи, товары) не смешивай с UI-строками. Страница читает локаль через `getLocale()` и передаёт её источнику данных. В шаблоне источник — заглушка [`entities/post`](../src/entities/post/api/posts.ts):
 
 ```tsx
-  const { slug } = await params
-  const post = getPostBySlug(slug)
-  if (!post) notFound()
-
+  const slug = await getSlug(params)
   const locale = await getLocale()
-  const t = await getTranslations('blog')
-  const translation = post.translations[locale]
+  const post = findPost(locale, slug)
+  if (!post) notFound()
 ```
 
-В реальном проекте `getPostBySlug` становится запросом к CMS с `locale`. Локализованные slug и hreflang для них — [11-dynamic-routes.md](./11-dynamic-routes.md) и [07-metadata-seo.md](./07-metadata-seo.md).
+В реальном проекте `findPost` становится запросом к CMS в функции с `'use cache'`: некешированные данные `ensureStatic` на странице не пропустит. Свой slug у каждого языка, посты без перевода и сброс кеша — [11-dynamic-routes.md](./11-dynamic-routes.md), hreflang для них — [07-metadata-seo.md](./07-metadata-seo.md).
 
 ### Как добавить новую локаль?
 
 Короткий чек-лист есть в [AGENTS.md](../AGENTS.md), полный — в [15-production-checklist.md](./15-production-checklist.md#7-новая-локаль). На чём легко споткнуться:
 
 1. **[`routing.ts`](../src/shared/i18n/routing.ts).** Добавь код в `locales`. Для каждого маршрута из `pathnames` нужна запись для новой локали. Тип там `Partial`, поэтому tsc об этом не напомнит, а без записи локаль получит внутренний путь `/de/about`.
-2. **`messages/<code>.json`.** `npm run check:translations` сверит ключи, ICU-аргументы и теги, а также plural-категории CLDR именно этой локали. В рантайме недостающие ключи подставятся из `en`, но CI на расхождении упадёт.
-3. **`npm run typecheck`** потребует записи везде, где лежит `Record<Locale, …>`: направление текста в [`TEXT_DIRECTION`](../src/shared/config/locales.ts), [`OG_LOCALE`](../src/shared/seo/og-locale.ts) и переводы в заглушке постов.
-4. **Шрифты.** `Geist({ subsets: ['latin', 'cyrillic'] })` в `[locale]/layout.tsx`: добавь нужный subset (например, `latin-ext` для польского или чешского). Греческого, арабицы, иврита и CJK в Geist нет, для них нужен второй шрифт. OG-картинка грузит Geist по тексту: из греческого «Ελλάδα» в подмножество попадёт одна «λ», а на арабский, иврит и CJK Google Fonts отвечает на файл шрифта `400`, и `loadGoogleFont` бросает ошибку. В `opengraph-image.tsx` передай шрифт нужной письменности.
+2. **`messages/<code>.json`.** `npm run check:translations` сверит ключи, ICU-аргументы и теги, а также plural-категории CLDR именно этой локали. В рантайме недостающие ключи подставятся из `en`, но CI на расхождении упадёт. Исключение — вариант исходного языка (`en-GB` рядом с `en`): в его файле хватит отличий.
+3. **`npm run typecheck`** потребует направление текста в [`TEXT_DIRECTION`](../src/shared/config/locales.ts) и код в [`OG_LOCALE`](../src/shared/seo/og-locale.ts): это `Record<Locale, …>`. Переводы постов не обязательны, пост без перевода покажется на языке оригинала.
+4. **Шрифты.** `Geist({ subsets: ['latin', 'cyrillic'] })` в `[locale]/layout.tsx`: добавь нужный subset (например, `latin-ext` для польского или чешского). Греческого, арабицы, иврита и CJK в Geist нет, для них нужен второй шрифт.
+5. **Шрифт OG-картинки.** Нехватку букв сборка ловит не всегда. Google Fonts отвечает `400`, только если в шрифте нет ни одного символа текста. Есть хотя бы пробел или латинское название — файл придёт, а недостающие буквы `next/og` молча возьмёт из другого шрифта обычным начертанием (арабский текст вместо этого роняет сборку, см. ниже). Поэтому в `opengraph-image.tsx` передай шрифт нужной письменности и посмотри на картинку глазами.
 
 Ничего не нужно делать с `Locale` в `global.d.ts`, `LOCALE_NATIVE_NAMES`, `generateStaticParams`, hreflang, sitemap и `LOCALES` в [`tests/e2e/fixtures.ts`](../tests/e2e/fixtures.ts): всё это выводится из `routing.locales`. Название языка из `Intl.DisplayNames` проверь глазами.
 
 ### Как поддержать RTL (арабский, иврит)?
 
-Направление уже прокинуто: [`TEXT_DIRECTION`](../src/shared/config/locales.ts) хранит его для каждой локали, а layout ставит `<html dir={TEXT_DIRECTION[locale]}>`. Это `Record<Locale, …>`, поэтому новую локаль tsc не пропустит, пока не решено её направление. Sonner читает направление из `<html dir>` сам. Тебе остаётся:
+Направление уже прокинуто: [`TEXT_DIRECTION`](../src/shared/config/locales.ts) хранит его для каждой локали, а layout ставит `<html dir={TEXT_DIRECTION[locale]}>`. e2e включает `dir="rtl"` на каждой странице и проверяет, что шапка отражается, а горизонтальной прокрутки нет. С настоящей арабской локалью это проверено на копии шаблона. Тебе остаётся:
 
 1. Указать `'rtl'` для новой локали в `TEXT_DIRECTION`.
 2. Вёрстка. В Tailwind v4 всё нужное встроено, плагин `tailwindcss-rtl` не нужен. Логические утилиты (`ms-4`, `me-2`, `ps-*`, `pe-*`, `start-*`, `end-*`, `border-s`, `rounded-s`, `text-start`) сами отражаются по `dir`, а варианты `rtl:`/`ltr:` — для исключений. Замени физические `ml-*`/`pr-*`/`left-*` на логические.
 3. Иконки направления (стрелки «назад/вперёд») отрази по горизонтали через `rtl:-scale-x-100`, как стрелку «←» в [`blog/[slug]/page.tsx`](../src/app/[locale]/blog/[slug]/page.tsx). `rtl:rotate-180` переворачивает и по вертикали, поэтому несимметричную иконку он исказит.
-4. Шрифт с нужной письменностью для этих локалей. В Geist её нет. Например, у `next/font/google` есть `Noto_Sans_Arabic` (subset `arabic`) и `Noto_Sans_Hebrew` (subset `hebrew`). Отдельно подбери шрифт для OG-картинки и проверь её глазами.
+4. Шрифт с нужной письменностью. У `next/font/google` есть, например, `Noto_Sans_Arabic` (subset `arabic`) и `Noto_Sans_Hebrew` (subset `hebrew`). Добавь его переменную в `font-family` у `body` и в `--font-sans` в `globals.css`.
+5. Сторонние виджеты с физической позицией. Sonner берёт направление текста из `<html dir>` сам, но `position="top-right"` — это буквально справа, и в RTL toast закрыл бы начало навигации. Поэтому layout ставит `top-left` для RTL-локалей.
+6. Блоки на другом языке — письма, посты без перевода — получают собственные `lang` и `dir`, как в [`blog/[slug]/page.tsx`](../src/app/[locale]/blog/[slug]/page.tsx).
+
+**OG-картинка — отдельная история.** `next/og` не поддерживает bidi: слова идут слева направо, а с Geist и Noto Sans Arabic сборка на арабской фразе падает. IBM Plex Sans Arabic и Cairo её не роняют, но порядок слов не чинят. Для RTL-локали возьми готовый PNG: рецепт и подробности — в [07-metadata-seo.md](./07-metadata-seo.md#opengraph-картинка-для-каждой-локали).
 
 ### Как отправлять письма на языке получателя?
 
-Локаль письма — это язык получателя из его профиля, а не язык того, кто вызвал API. Root params в Route Handler недоступны, поэтому локаль передаётся явно:
+Локаль письма — это язык получателя, а не язык того, кто вызвал API. Инструмент зависит от места:
 
-```ts
-// Example — src/app/api/notify/route.ts (the proxy matcher skips /api).
-import { hasLocale } from 'next-intl'
-import { getTranslations } from 'next-intl/server'
+| Где собирается письмо | API |
+|---|---|
+| Внутри Next.js: Server Action, Route Handler | `getTranslations({ locale, namespace })` |
+| Где угодно, включая cron, воркер очереди и тест | `createTranslator` из `next-intl` + `loadMessages` |
 
-import { routing } from '@/shared/i18n/routing'
+Шаблон идёт вторым путём, чтобы один и тот же код работал везде: письмо о принятой заявке собирает [`confirmation-email.ts`](../src/features/contact/api/confirmation-email.ts), отправляет его `submitContact`. `saveMessage` и `sendEmail` в [`actions.ts`](../src/features/contact/api/actions.ts) — заглушки: подставь своё хранилище и своего провайдера.
 
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
-
-export async function POST(request: Request) {
-  const { userId } = await request.json()
-  const user = await getUser(userId) // your data source
-  const locale = hasLocale(routing.locales, user.locale) ? user.locale : routing.defaultLocale
-  const t = await getTranslations({ locale, namespace: 'emails.welcome' })
-
-  await sendEmail({
-    to: user.email,
-    subject: t('subject'),
-    // t.markup does NOT escape interpolated values — escape user input yourself.
-    html: t.markup('body', {
-      name: escapeHtml(user.name),
-      link: (chunks) => `<a href="https://example.com/activate">${chunks}</a>`,
-    }),
-  })
-  return Response.json({ ok: true })
-}
-```
-
-`t.markup` собирает HTML-строку без React, но **не экранирует аргументы**: `{name}` со значением `<img onerror=…>` попадёт в письмо как есть. Экранируй пользовательские значения сам, а внутри tag-функций — и `chunks`, если в них может оказаться пользовательский ввод.
+Код и четыре места, где легко ошибиться (часовой пояс и форматы, пропущенный ключ, экранирование, ссылки без префикса), — в [03-translations.md](./03-translations.md#переводы-вне-nextjs). Письма проверяет unit-тест ([14-testing.md](./14-testing.md#unit-тесты)).
 
 ### Как тестировать псевдолокализацией?
 
@@ -448,7 +472,7 @@ export function pseudoizeMessages<T>(value: T): T {
     messages: process.env.PSEUDO_L10N === '1' ? pseudoizeMessages(messages) : messages,
 ```
 
-Рецепт проверен на всех 222 сообщениях шаблона (74 ключа × en/ru/uk), из них 27 — с ICU-конструкциями: после снятия `⟦⟧` и акцентов вывод совпадает с оригиналом, ошибок форматирования нет. В production-сборке с ним проходят клиентские островки, `plural` с `=0`, rich text и ошибки Server Action, а в консоли пусто.
+Рецепт проверен на всех 231 сообщении шаблона (77 ключей × en/ru/uk), из них 33 — с аргументами или тегами: после снятия `⟦⟧` и акцентов вывод совпадает с оригиналом, ошибок форматирования нет. В production-сборке с ним проходят клиентские островки, `plural` с `=0`, rich text и ошибки Server Action, а в консоли пусто.
 
 - **Где переменная читается.** Статические страницы читают `PSEUDO_L10N` при сборке, Server Actions — в рантайме. Для production задай её и на `build`, и на `start`. В dev хватит `PSEUDO_L10N=1 npm run dev`.
 - **Какую локаль смотреть.** Кириллица почти не меняется, остаются только скобки. Смотри default-локаль (`/`).
@@ -457,4 +481,4 @@ export function pseudoizeMessages<T>(value: T): T {
 
 ### Можно ли уменьшить JS next-intl на клиенте?
 
-Можно прекомпилировать сообщения на этапе сборки (`experimental.messages.precompile`). Тогда клиенту не нужен ICU-парсер: на этом шаблоне замер дал −8,9 KB gzip клиентского JS на каждой из шести проверенных страниц при том же выводе, а fallback по ключам продолжает работать. В шаблоне опция не включена: она экспериментальная, не поддерживает `t.raw` и несовместима с рантайм-трансформациями сообщений вроде псевдолокализации выше. Официальный пример next-intl её тоже не включает. Конфиг и ограничения — в [03-translations.md](./03-translations.md#опционально-прекомпиляция-сообщений).
+Можно прекомпилировать сообщения на этапе сборки (`experimental.messages.precompile`): клиенту тогда не нужен ICU-парсер. На этом шаблоне это −8,7 КБ gzip клиентского JS на каждой странице, e2e проходят без изменений. В шаблоне опция не включена: она экспериментальная, не поддерживает `t.raw`, не компилирует словари из CMS и несовместима с трансформациями в рантайме вроде псевдолокализации выше. Конфиг и ограничения — в [03-translations.md](./03-translations.md#опционально-прекомпиляция-сообщений).
