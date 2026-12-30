@@ -44,7 +44,7 @@
     "terms": "Приймаю <link>умови</link> та <strong>політику конфіденційності</strong>",
     "role": "{role, select, admin {Адміністратор} editor {Редактор} other {Користувач}}",
     "step": "{step, selectordinal, other {#-й}} крок",
-    "downloads": "{count, number, ::compact-short} {count, plural, one {завантаження} few {завантаження} many {завантажень} other {завантаження}}",
+    "downloads": "{count, number, ::compact-short} {form, plural, one {завантаження} few {завантаження} many {завантажень} other {завантаження}}",
     "labels": {
       "count": "Кількість",
       "name": "Ім'я",
@@ -53,7 +53,7 @@
   },
   "formats": {
     "title": "Формати",
-    "intro": "Іменовані формати (short, long, withTime, currency, percent) описані в src/shared/i18n/request.ts, решта задані опціями на місці.",
+    "intro": "Іменовані формати (short, long, withTime, currency, percent) описані в src/shared/i18n/formats.ts, решту задано опціями на місці.",
     "date": "Дата (short)",
     "dateLong": "Дата (long)",
     "dateWithTime": "Дата й час",
@@ -100,7 +100,8 @@
     },
     "submit": "Надіслати",
     "submitting": "Надсилаємо…",
-    "successToast": "Дякуємо! Повідомлення отримане."
+    "successToast": "Дякуємо! Повідомлення отримано.",
+    "failed": "Не вдалося надіслати повідомлення. Перевір з'єднання і спробуй ще раз."
   },
   "contactEmail": {
     "subject": "Ми отримали твоє повідомлення",
@@ -108,7 +109,7 @@
   },
   "notFound": {
     "title": "Сторінку не знайдено",
-    "description": "Ми не знайшли те, що ти шукаєш.",
+    "description": "Ми не знайшли того, що ти шукаєш.",
     "home": "На головну"
   },
   "error": {

@@ -9,8 +9,9 @@ import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server'
 // src/proxy.ts. Importing that file would also load next-intl's middleware
 // outside of Next.js — so the literal is read as text.
 const source = readFileSync(join(process.cwd(), 'src/proxy.ts'), 'utf-8')
-const literal = source.match(/matcher:\s*'((?:[^'\\]|\\.)*)'/)?.[1]
-const matcher = literal?.replace(/\\\\/g, '\\')
+// One string or an array: every string literal of `config`, comments left out.
+const config = source.slice(source.indexOf('export const config')).replace(/^\s*\/\/.*$/gm, '')
+const matcher = [...config.matchAll(/'((?:[^'\\]|\\.)*)'/g)].map(([, literal]) => literal.replace(/\\\\/g, '\\'))
 
 const runsProxy = (url: string) => unstable_doesMiddlewareMatch({ config: { matcher }, url })
 
@@ -18,7 +19,7 @@ const runsProxy = (url: string) => unstable_doesMiddlewareMatch({ config: { matc
 // over-broad exclusion silently breaks pages of the default locale.
 describe('proxy matcher', () => {
   test('is found in src/proxy.ts', () => {
-    assert.ok(matcher)
+    assert.ok(matcher.length > 0)
   })
 
   test('runs on page paths', () => {
@@ -32,11 +33,13 @@ describe('proxy matcher', () => {
       '/api',
       '/api/health',
       '/_next/static/chunk.js',
+      '/_next/image',
       '/favicon.ico',
       '/sitemap.xml',
       '/en/opengraph-image',
       '/ru/blog/hello-world/opengraph-image',
       '/_vercel/insights/script.js',
+      '/_vercel/insights/view',
     ]) {
       assert.equal(runsProxy(url), false, url)
     }

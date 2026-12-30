@@ -37,25 +37,29 @@ export default function GlobalError({ error, retry }: Pick<ErrorInfo, 'error' | 
         }}
       >
         <main style={{ textAlign: 'center', padding: '2rem' }}>
-          <h1 style={{ fontSize: '2rem', margin: 0 }}>Something went wrong</h1>
-          <p style={{ color: '#4b5563' }}>
-            An unexpected error occurred. Please try again.
-          </p>
-          <button
-            type="button"
-            onClick={() => retry()}
-            style={{
-              marginTop: '1rem',
-              padding: '0.5rem 1rem',
-              background: '#2563eb',
-              color: '#fff',
-              border: 0,
-              borderRadius: '0.375rem',
-              cursor: 'pointer',
-            }}
-          >
-            Try again
-          </button>
+          {/* The page is replaced without a load: only role="alert" tells a
+              screen reader about it. */}
+          <div role="alert">
+            <h1 style={{ fontSize: '2rem', margin: 0 }}>Something went wrong</h1>
+            <p style={{ color: '#4b5563' }}>
+              An unexpected error occurred. Please try again.
+            </p>
+            <button
+              type="button"
+              onClick={() => retry()}
+              style={{
+                marginTop: '1rem',
+                padding: '0.5rem 1rem',
+                background: '#2563eb',
+                color: '#fff',
+                border: 0,
+                borderRadius: '0.375rem',
+                cursor: 'pointer',
+              }}
+            >
+              Try again
+            </button>
+          </div>
         </main>
       </body>
     </html>

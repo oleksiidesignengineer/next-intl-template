@@ -41,7 +41,10 @@ export default async function PluralsDemoPage() {
           </li>
           <li>
             <span className="text-xs text-gray-500 block">number skeleton + plural</span>
-            {[1, 1500, 1_200_000].map((count) => t('downloads', { count })).join(' · ')}
+            {/* The noun follows the short form: "1 тыс. загрузок" also for 1001. */}
+            {[1, 1500, 1_200_000]
+              .map((count) => t('downloads', { count, form: Math.min(count, 1000) }))
+              .join(' · ')}
           </li>
         </ul>
       </section>

@@ -1,6 +1,7 @@
 import { getLocale, getTranslations } from 'next-intl/server'
 
 import { getPosts } from '@/entities/post'
+import { absoluteUrl } from '@/shared/config/site'
 import { blogFeedPath } from '@/shared/seo/feed'
 import { buildPageMetadata } from '@/shared/seo/metadata'
 import Link from '@/shared/ui/Link'
@@ -15,7 +16,7 @@ export async function generateMetadata() {
   })
   // <link rel="alternate" type="application/rss+xml">: feed readers find the
   // feed of this language from the page URL.
-  const types = { 'application/rss+xml': [{ url: blogFeedPath(locale), title: t('title') }] }
+  const types = { 'application/rss+xml': [{ url: absoluteUrl(blogFeedPath(locale)), title: t('title') }] }
   return { ...metadata, alternates: { ...metadata.alternates, types } }
 }
 
@@ -24,16 +25,14 @@ export default async function BlogIndexPage() {
   // Only posts translated into this locale.
   const posts = getPosts(await getLocale())
 
-  if (posts.length === 0) {
-    return <p className="text-gray-500">{t('noResults')}</p>
-  }
-
   return (
     <section className="space-y-6 max-w-2xl">
       <header className="space-y-2">
         <h1 className="text-3xl font-bold">{t('title')}</h1>
         <p className="text-gray-600">{t('intro')}</p>
       </header>
+
+      {posts.length === 0 && <p className="text-gray-500">{t('noResults')}</p>}
 
       <ul className="space-y-6">
         {posts.map((post) => (

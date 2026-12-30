@@ -44,7 +44,7 @@
     "terms": "I agree to the <link>terms</link> and <strong>privacy policy</strong>",
     "role": "{role, select, admin {Administrator} editor {Editor} other {User}}",
     "step": "{step, selectordinal, one {#st} two {#nd} few {#rd} other {#th}} step",
-    "downloads": "{count, number, ::compact-short} {count, plural, one {download} other {downloads}}",
+    "downloads": "{count, number, ::compact-short} {form, plural, one {download} other {downloads}}",
     "labels": {
       "count": "Count",
       "name": "Name",
@@ -53,7 +53,7 @@
   },
   "formats": {
     "title": "Formats",
-    "intro": "Named formats (short, long, withTime, currency, percent) come from src/shared/i18n/request.ts; the rest use inline options.",
+    "intro": "Named formats (short, long, withTime, currency, percent) come from src/shared/i18n/formats.ts; the rest use inline options.",
     "date": "Date (short)",
     "dateLong": "Date (long)",
     "dateWithTime": "Date with time",
@@ -100,7 +100,8 @@
     },
     "submit": "Send",
     "submitting": "Sending…",
-    "successToast": "Thanks! Your message was received."
+    "successToast": "Thanks! Your message was received.",
+    "failed": "Couldn't send the message. Check your connection and try again."
   },
   "contactEmail": {
     "subject": "We received your message",

@@ -1,6 +1,4 @@
-import { TEXT_DIRECTION } from '../../src/shared/config/locales'
-
-import { LOCALES, expect, test } from './fixtures'
+import { LOCALES, defaultLocale, expect, test } from './fixtures'
 
 test.describe('locale detection and prefixes', () => {
   test('`/` redirects by Accept-Language', async ({ request }) => {
@@ -35,6 +33,16 @@ test.describe('locale detection and prefixes', () => {
     expect(byCookie.headers().location).toBe('/uk/pro-nas')
   })
 
+  test('requests of the client router keep the language of the link', async ({ request }) => {
+    // NEXT_LOCALE can change in another tab. A redirect to the other language here
+    // makes the router of an open page repeat its prefetches forever.
+    for (const [name, value] of [['Cookie', 'NEXT_LOCALE=ru'], ['Accept-Language', 'ru']]) {
+      const res = await request.get('/blog', { headers: { 'Sec-Fetch-Dest': 'empty', [name]: value }, maxRedirects: 0 })
+      expect(res.status()).toBe(200)
+      expect(await res.text()).toContain('<html lang="en"')
+    }
+  })
+
   test('the NEXT_LOCALE cookie wins over Accept-Language', async ({ request }) => {
     const res = await request.get('/blog', {
       headers: { 'Accept-Language': 'ru-RU,ru;q=0.9', Cookie: 'NEXT_LOCALE=en' },
@@ -51,7 +59,7 @@ test.describe('locale detection and prefixes', () => {
     })
     const cookie = doc.headers()['set-cookie'] ?? ''
     expect(cookie).toContain('NEXT_LOCALE=ru')
-    expect(cookie).toContain('Path=/')
+    expect(cookie).toMatch(/Path=\/(;|$)/)
     expect(cookie.toLowerCase()).toContain('samesite=lax')
     expect(cookie).not.toMatch(/Max-Age|Expires/i)
 
@@ -69,11 +77,30 @@ test.describe('locale detection and prefixes', () => {
     expect(new URL(res.headers().location, 'http://x').pathname).toBe('/blog')
   })
 
+  test('/en/… stores the default locale: the only way to it without JS', async ({ request }) => {
+    // Lose Set-Cookie of this redirect, and /about sends the visitor back to /ru.
+    const res = await request.get('/en/about', {
+      headers: { Cookie: 'NEXT_LOCALE=ru', 'Sec-Fetch-Dest': 'document' },
+      maxRedirects: 0,
+    })
+    expect(res.status()).toBe(307)
+    expect(res.headers().location).toBe('/about')
+    expect(res.headers()['set-cookie']).toContain('NEXT_LOCALE=en')
+  })
+
+  test('a locale redirect keeps the query', async ({ request }) => {
+    const res = await request.get('/about?utm=1&utm=2', {
+      headers: { 'Accept-Language': 'ru' },
+      maxRedirects: 0,
+    })
+    expect(res.headers().location).toBe('/ru/o-nas?utm=1&utm=2')
+  })
+
   for (const locale of LOCALES) {
     test(`<html lang dir> on /${locale}`, async ({ page }) => {
-      await page.goto(locale === 'en' ? '/' : `/${locale}`)
+      await page.goto(locale === defaultLocale ? '/' : `/${locale}`)
       await expect(page.locator('html')).toHaveAttribute('lang', locale)
-      await expect(page.locator('html')).toHaveAttribute('dir', TEXT_DIRECTION[locale])
+      await expect(page.locator('html')).toHaveAttribute('dir', new Intl.Locale(locale).getTextInfo().direction!)
     })
   }
 })
@@ -151,4 +178,13 @@ test.describe('404s', () => {
       await expect(page).toHaveTitle('Page not found')
     })
   }
+
+  test('"Go home" of the root 404 keeps <html lang>', async ({ page }) => {
+    // The root 404 renders its own <html>. A client navigation from it would
+    // leave the home page, and every page after it, without a lang.
+    await page.goto('/unknown.txt')
+    await page.getByRole('link', { name: 'Go home' }).click()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('next-intl template')
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  })
 })

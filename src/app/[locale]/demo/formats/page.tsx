@@ -45,7 +45,7 @@ export default async function FormatsDemoPage() {
         <p className="text-gray-600">{t('intro')}</p>
       </header>
 
-      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3">
+      <dl className="grid grid-cols-[minmax(0,auto)_1fr] gap-x-6 gap-y-3">
         {rows.map(([label, value]) => (
           <div key={label} className="contents">
             <dt className="text-gray-500">{label}</dt>

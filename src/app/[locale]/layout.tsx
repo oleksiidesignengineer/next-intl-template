@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { Geist } from 'next/font/google'
 import { getLocale, getTranslations } from 'next-intl/server'
+import type { CSSProperties } from 'react'
 import { Toaster } from 'sonner'
 
 import { TEXT_DIRECTION } from '@/shared/config/locales'
@@ -27,8 +28,8 @@ export function generateStaticParams() {
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('site')
   return {
-    // Resolves relative URLs in metadata (e.g. og:image, see
-    // src/shared/seo/og-image.ts) against the canonical origin, not the request host.
+    // Resolves relative URLs in metadata against the canonical origin, not the
+    // request host: og:image of a page without buildPageMetadata.
     metadataBase: SITE_URL,
     title: { default: t('name'), template: `%s | ${t('name')}` },
     description: t('description'),
@@ -58,6 +59,8 @@ export default async function LocaleLayout({ children }: LayoutProps<'/[locale]'
           <Toaster
             position={TEXT_DIRECTION[locale] === 'rtl' ? 'top-left' : 'top-right'}
             richColors
+            // sonner's green on light green is 4.25:1, WCAG AA asks for 4.5:1.
+            style={{ '--success-text': 'hsl(140 100% 23%)' } as CSSProperties}
             containerAriaLabel={t('notifications')}
           />
         </ClientMessages>

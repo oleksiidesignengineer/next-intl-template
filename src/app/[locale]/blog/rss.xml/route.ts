@@ -6,7 +6,7 @@ import { getPosts } from '@/entities/post'
 import { absoluteUrl } from '@/shared/config/site'
 import { localizePath } from '@/shared/i18n/navigation'
 import { routing } from '@/shared/i18n/routing'
-import { blogFeedPath } from '@/shared/seo/feed'
+import { blogFeedPath, escapeXml } from '@/shared/seo/feed'
 
 /**
  * One RSS feed per locale — /en/blog/rss.xml, /ru/blog/rss.xml, … — and the
@@ -51,8 +51,4 @@ ${items.join('\n')}
 </rss>
 `
   return new Response(xml, { headers: { 'Content-Type': 'application/rss+xml; charset=utf-8' } })
-}
-
-function escapeXml(value: string): string {
-  return value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
 }

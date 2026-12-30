@@ -1,5 +1,3 @@
-import Link from 'next/link'
-
 /**
  * 404 for requests without a valid locale: request.ts calls notFound() for an
  * unknown [locale] value. Only paths the proxy skips get here — /api/foo,
@@ -31,11 +29,13 @@ export default function RootNotFound() {
           <h1 style={{ fontSize: '4rem', margin: 0, color: '#6b7280' }}>404</h1>
           <p style={{ fontSize: '1.125rem', color: '#4b5563' }}>Page not found</p>
           <p>
-            {/* next/link, not the i18n Link: there is no locale here, and the
-                proxy redirects / to the visitor's preferred locale. */}
-            <Link href="/" style={{ color: '#2563eb', textDecoration: 'underline' }}>
+            {/* A plain <a>: the full page load replaces this <html>. A client
+                navigation would remove its lang from the <html> of the next page
+                as well. The proxy redirects / to the visitor's locale. */}
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+            <a href="/" style={{ color: '#2563eb', textDecoration: 'underline' }}>
               Go home
-            </Link>
+            </a>
           </p>
         </main>
       </body>

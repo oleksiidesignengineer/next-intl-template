@@ -1,7 +1,8 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
-import { useActionState, useEffect } from 'react'
+import { unstable_rethrow } from 'next/navigation'
+import { useActionState, useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 
 import type { ContactFormState } from '../api/actions'
@@ -20,11 +21,45 @@ type Props = {
 
 export function ContactForm({ action }: Props) {
   const t = useTranslations('contactForm')
-  const [state, formAction, pending] = useActionState(action, INITIAL_STATE)
+  const formRef = useRef<HTMLFormElement>(null)
+  // The HTML from the server needs the bare Server Action, or the form would not
+  // work without JavaScript. The browser calls it through send().
+  const [state, formAction, pending] = useActionState(
+    typeof window === 'undefined' ? action : send,
+    INITIAL_STATE
+  )
 
+  async function send(previous: ContactFormState, formData: FormData): Promise<ContactFormState> {
+    try {
+      const next = await action(previous, formData)
+      // Not in an effect: Next.js hides a page the visitor leaves and runs its
+      // effects again when they come back, so the toast would appear once more.
+      if (next.status === 'success') toast.success(t('successToast'))
+      return next
+    } catch (error) {
+      unstable_rethrow(error) // redirect() and notFound() of an action
+      // The request failed before the action ran: no network, a new deployment,
+      // a body over the limit. Uncaught, the error would replace the page with
+      // error.tsx, and the text of the visitor would be gone.
+      console.error(error)
+      return {
+        status: 'error',
+        formError: t('failed'),
+        values: {
+          email: String(formData.get('email') ?? ''),
+          message: String(formData.get('message') ?? ''),
+        },
+      }
+    }
+  }
+
+  // The disabled button has lost the focus. In the field a screen reader reads
+  // the error, also when it is the same as before.
   useEffect(() => {
-    if (state.status === 'success') toast.success(t('successToast'))
-  }, [state, t])
+    if (state.status === 'error') {
+      formRef.current?.querySelector<HTMLElement>('[aria-invalid]')?.focus()
+    }
+  }, [state])
 
   const fieldErrors = state.status === 'error' ? state.fieldErrors : undefined
   const formError = state.status === 'error' ? state.formError : undefined
@@ -33,7 +68,7 @@ export function ContactForm({ action }: Props) {
   const values = state.status === 'error' ? state.values : undefined
 
   return (
-    <form action={formAction} className="space-y-4" noValidate>
+    <form ref={formRef} action={formAction} className="space-y-4" noValidate>
       <div className="space-y-1">
         <label htmlFor="email" className="block text-sm font-medium">
           {t('labels.email')}
@@ -42,6 +77,9 @@ export function ContactForm({ action }: Props) {
           id="email"
           name="email"
           type="email"
+          autoComplete="email"
+          required
+          readOnly={pending}
           defaultValue={values?.email}
           placeholder={t('placeholders.email')}
           aria-invalid={Boolean(fieldErrors?.email) || undefined}
@@ -63,6 +101,8 @@ export function ContactForm({ action }: Props) {
           id="message"
           name="message"
           rows={5}
+          required
+          readOnly={pending}
           defaultValue={values?.message}
           placeholder={t('placeholders.message')}
           aria-invalid={Boolean(fieldErrors?.message) || undefined}

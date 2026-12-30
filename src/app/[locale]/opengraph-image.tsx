@@ -47,7 +47,8 @@ export default async function OpenGraphImage({ params }: { params: Promise<{ loc
           fontFamily: 'Geist',
         }}
       >
-        <div style={{ fontSize: 72, fontWeight: 600 }}>{title}</div>
+        {/* A 4th line would be drawn over the description. */}
+        <div style={{ display: 'block', lineClamp: 3, fontSize: 72, fontWeight: 600 }}>{title}</div>
         <div style={{ fontSize: 36, marginTop: 24, color: '#cbd5e1' }}>{description}</div>
       </div>
     ),
@@ -61,7 +62,7 @@ export default async function OpenGraphImage({ params }: { params: Promise<{ loc
       fonts: [
         {
           name: 'Geist',
-          data: await loadGoogleFont('Geist:wght@600', title + description),
+          data: await loadGoogleFont('Geist:wght@600', title + description + '…'),
           weight: 600,
         },
       ],

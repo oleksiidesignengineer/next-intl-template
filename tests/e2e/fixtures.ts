@@ -11,6 +11,9 @@ export const SITE_URL = process.env.SITE_URL ?? 'http://localhost:3000'
 /** Every locale of the app — a new locale is covered without touching tests. */
 export const LOCALES = routing.locales
 
+/** Served without a prefix (`as-needed`). */
+export const { defaultLocale } = routing
+
 /**
  * Every test fails on console errors and uncaught page errors. That covers
  * hydration mismatches and next-intl's client-side MISSING_MESSAGE errors

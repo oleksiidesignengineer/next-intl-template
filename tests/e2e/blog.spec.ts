@@ -1,4 +1,4 @@
-import { LOCALES, SITE_URL, expect, test } from './fixtures'
+import { LOCALES, SITE_URL, defaultLocale, expect, test } from './fixtures'
 
 // new URL() percent-encodes the Cyrillic slug the way the pages do.
 const url = (path: string) => new URL(path, SITE_URL).toString()
@@ -52,10 +52,16 @@ test('the article is in the HTML and opens from the list without waiting for the
 
   await page.goto('/blog')
   await page.waitForLoadState('networkidle')
-  // Everything is prefetched: the click works with the network cut off.
+  const titles = await page.locator('main li h2').allTextContents()
+  // Every post is prefetched: the clicks work with the network cut off. One post
+  // would prove nothing: without `prefetch` the router still loads one of them.
   await page.context().setOffline(true)
-  await page.getByRole('link', { name: 'Hello, world!' }).click()
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hello, world!')
+  for (const title of titles) {
+    await page.getByRole('link', { name: title }).click()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(title)
+    await page.goBack()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Blog')
+  }
   await page.context().setOffline(false)
 })
 
@@ -89,7 +95,7 @@ test.describe('a post without a translation', () => {
 test.describe('RSS feed (localized Route Handler)', () => {
   for (const locale of LOCALES) {
     test(`/${locale}/blog/rss.xml is in ${locale} and linked from the blog`, async ({ page, request }) => {
-      await page.goto(locale === 'en' ? '/blog' : `/${locale}/blog`)
+      await page.goto(locale === defaultLocale ? '/blog' : `/${locale}/blog`)
       const link = page.locator('link[type="application/rss+xml"]')
       await expect(link).toHaveAttribute('href', url(`/${locale}/blog/rss.xml`))
 
@@ -101,8 +107,13 @@ test.describe('RSS feed (localized Route Handler)', () => {
       // The same posts and URLs as on the page.
       const titles = await page.locator('main li h2').allTextContents()
       for (const title of titles) expect(xml).toContain(`<title>${title}</title>`)
-      // A new locale may have no posts yet: match() returns null then.
-      expect(xml.match(/<item>/g) ?? []).toHaveLength(titles.length)
+      const hrefs = await page.locator('main li h2 a').evaluateAll((links) => links.map((a) => a.getAttribute('href')!))
+      const links = [...xml.matchAll(/<item>[\s\S]*?<link>(.+?)<\/link>/g)].map(([, href]) => href)
+      expect(links).toEqual(hrefs.map(url))
+      // RSS dates are RFC 822, not ISO 8601. Newest first.
+      const dates = [...xml.matchAll(/<pubDate>(.+?)<\/pubDate>/g)].map(([, date]) => date)
+      expect(dates).toEqual(dates.map((date) => new Date(date).toUTCString()))
+      expect(dates).toEqual([...dates].sort((a, b) => Date.parse(b) - Date.parse(a)))
     })
   }
 

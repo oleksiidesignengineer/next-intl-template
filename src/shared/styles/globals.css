@@ -17,4 +17,7 @@ body {
   /* Geist is loaded in [locale]/layout.tsx and exposed as --font-geist-sans on
      <html>; Arial is the pre-load/fallback. */
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+  /* A heading such as "Datenschutzerklärung" is wider than a phone: break the
+     word instead of scrolling the page sideways. */
+  overflow-wrap: break-word;
 }

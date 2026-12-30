@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import type { Locale } from 'next-intl'
 import { getLocale, getTranslations } from 'next-intl/server'
 
+import { absoluteUrl } from '@/shared/config/site'
 import { routing } from '@/shared/i18n/routing'
 
 import { type LocalizedHref, buildAlternates } from './alternates'
@@ -19,8 +20,6 @@ type PageMetadataInput = {
   contentLocale?: Locale
   title: string
   description: string
-  /** Use `title` as-is instead of applying the layout's `%s | Site` template. */
-  absoluteTitle?: boolean
   /** Keep the page out of search results (demo/utility pages). */
   noindex?: boolean
 }
@@ -40,7 +39,6 @@ export async function buildPageMetadata({
   contentLocale,
   title,
   description,
-  absoluteTitle = false,
   noindex = false,
 }: PageMetadataInput): Promise<Metadata> {
   // Resolved from next/root-params via src/shared/i18n/request.ts.
@@ -48,10 +46,10 @@ export async function buildPageMetadata({
   const t = await getTranslations('site')
   const pageLocale = contentLocale ?? locale
   const { canonical, languages } = buildAlternates(pageLocale, href)
-  const image = { url: ogImagePath(locale), ...OG_IMAGE_SIZE, alt: t('name') }
+  const image = { url: absoluteUrl(ogImagePath(locale)), ...OG_IMAGE_SIZE, alt: t('name') }
 
   return {
-    title: absoluteTitle ? { absolute: title } : title,
+    title,
     description,
     alternates: { canonical, ...(pageLocale === locale && { languages }) },
     openGraph: {

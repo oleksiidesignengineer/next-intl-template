@@ -26,6 +26,7 @@
   },
   "devDependencies": {
     "@formatjs/icu-messageformat-parser": "^3.5.24",
+    "@next/env": "16.5.3",
     "@playwright/test": "^1.66.1",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^24",

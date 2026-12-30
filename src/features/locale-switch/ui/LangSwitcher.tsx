@@ -3,7 +3,7 @@
 import type { Locale } from 'next-intl'
 import { useLocale } from 'next-intl'
 import { useParams } from 'next/navigation'
-import { useTransition } from 'react'
+import { useEffect, useRef, useTransition } from 'react'
 
 import { usePathname, useRouter } from '@/shared/i18n/navigation'
 
@@ -23,14 +23,30 @@ export default function LangSwitcher({ label, options }: Props) {
   const params = useParams()
   const current = useLocale()
   const [pending, startTransition] = useTransition()
+  const selectRef = useRef<HTMLSelectElement>(null)
+
+  // The <select> is in the static HTML, so a language can be chosen before
+  // hydration. React doesn't replay that event: the page would keep its language
+  // while the control shows another one. Repeat the event for it.
+  useEffect(() => {
+    const select = selectRef.current
+    if (select && select.value !== current) {
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+  }, [current])
 
   return (
     <select
+      ref={selectRef}
       value={current}
       disabled={pending}
+      // Firefox restores the last choice on reload: "Русский" on a Ukrainian page.
+      autoComplete="off"
       aria-label={label}
       onChange={(event) => {
         const next = event.target.value as Locale
+        // The event repeated above can be followed by the original one.
+        if (next === current) return
         // Read the query at the moment of switching instead of via
         // useSearchParams(): that hook would opt the switcher out of static
         // rendering (it'd render only on the client, inside a Suspense boundary).

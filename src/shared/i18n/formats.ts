@@ -18,14 +18,9 @@ export const formats = {
   dateTime: {
     short: { day: 'numeric', month: 'short', year: 'numeric' },
     long: { day: 'numeric', month: 'long', year: 'numeric' },
-    withTime: {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      // 'numeric', not '2-digit': "8:30 PM" in en, "20:30" in ru/uk.
-      hour: 'numeric',
-      minute: '2-digit',
-    },
+    // The styles of the locale: "8:05 PM" in en, "08:05" in ru/uk. With hour:
+    // 'numeric' Node writes "8:05" there and Firefox "08:05": a hydration error.
+    withTime: { dateStyle: 'long', timeStyle: 'short' },
   },
   number: {
     currency: { style: 'currency', currency: 'EUR' },
