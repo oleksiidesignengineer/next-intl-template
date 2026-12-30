@@ -25,7 +25,7 @@
 ```bash
 npm install next-intl
 npm install -D tsx @formatjs/icu-messageformat-parser   # check:translations, test:unit
-npm install -D @playwright/test                          # e2e, if you take them
+npm install -D @playwright/test @next/env                # e2e, if you take them; @next/env in the version of next
 ```
 
 `sonner` нужен, только если переносишь `<Toaster>` из layout шаблона. `zod` использует только демо-форма.
@@ -55,7 +55,7 @@ npm install -D @playwright/test                          # e2e, if you take them
 | [src/shared/i18n/ClientMessages.tsx](../src/shared/i18n/ClientMessages.tsx) | как есть | — |
 | `src/shared/i18n/messages/*.json` | структуру | Свои словари. Инфраструктуре нужны namespace `site` (`name`, `description`), `common` (`languageSwitcher`, а с `<Toaster>` — `notifications`), `error`, `notFound`. Остальное — демо |
 | [src/global.d.ts](../src/global.d.ts) | как есть | пути импортов, если ядро лежит не в `src/shared/i18n` |
-| [src/proxy.ts](../src/proxy.ts) | да | matcher (шаг 5); при существующем middleware — композиция |
+| [src/proxy.ts](../src/proxy.ts) | да | matcher (шаг 5); при существующем middleware — композиция; с `localePrefix: 'never'` — только `createMiddleware(routing)` ([08](./08-pathnames.md#never)) |
 | [src/shared/config/locales.ts](../src/shared/config/locales.ts) | да | `TEXT_DIRECTION`: направление для каждой своей локали (`Record`, так что без записи tsc упадёт). Проверь, как `Intl.DisplayNames` назвал твои языки |
 | [src/shared/config/site.ts](../src/shared/config/site.ts) | как есть | env `SITE_URL` в каждом окружении |
 | [src/shared/seo/](../src/shared/seo/) | да | `OG_LOCALE` для своих локалей. `buildPageMetadata` ссылается на OG-картинку через `og-image.ts`: без картинки убери `images` из хелпера. `feed.ts` нужен только для RSS |
@@ -148,7 +148,7 @@ export default withNextIntl(nextConfig)
 ## 7. Навигация
 
 - Замени `next/link` на [`@/shared/ui/Link`](../src/shared/ui/Link.tsx) в локализованных страницах. `href` указывай канонический (`/about`), без префикса: префикс и `pathnames` подставятся сами.
-- `useRouter`, `usePathname`, `redirect`, `permanentRedirect`, `getPathname` бери из `@/shared/i18n/navigation`. `useParams`, `useSearchParams` и `notFound` остаются из `next/navigation`. Это закреплено ESLint: `no-restricted-imports` в [eslint.config.mjs](../eslint.config.mjs) запрещает `next/link` и `useRouter`/`usePathname`/`redirect`/`permanentRedirect` из `next/navigation` (исключение — корневая `app/not-found.tsx`). Перенеси правило вместе с ядром.
+- `useRouter`, `usePathname`, `redirect`, `permanentRedirect`, `getPathname` бери из `@/shared/i18n/navigation`. `useParams`, `useSearchParams` и `notFound` остаются из `next/navigation`. Это закреплено ESLint: `no-restricted-imports` в [eslint.config.mjs](../eslint.config.mjs) запрещает `next/link` и `useRouter`/`usePathname`/`redirect`/`permanentRedirect` из `next/navigation`. Перенеси правило вместе с ядром.
 - Захардкоженные URL с префиксом (`/ru/...`) замени на канонические. Абсолютные URL для внешних сервисов, писем и metadata строй через `localizePath` + `absoluteUrl`.
 - Переключатель языка: [06-navigation.md](./06-navigation.md).
 
@@ -175,7 +175,7 @@ Server Action, который вызывает `getTranslations('ns')` без л
 ## 10. Проверки и CI
 
 - [scripts/check-translations.ts](../scripts/check-translations.ts) переносится как есть, если ядро лежит в `src/shared/i18n`. Иначе поправь импорт `routing` и `MESSAGES_DIR`.
-- [tests/unit](../tests/unit): `href.test.ts` и `proxy-matcher.test.ts` переносятся как есть, из `messages.test.ts` — блок про fallback, с ключом из своего словаря. Письмо и `contact-form.test.tsx` относятся к демо-форме. Тесты идут на `node:test` через `tsx --test`, без сборки и браузера.
+- [tests/unit](../tests/unit): `href.test.ts` и `proxy-matcher.test.ts` переносятся как есть, из `messages.test.ts` — блок про fallback. В `localize-path.test.ts`, `check-translations.test.ts` и `i18n-types.ts` подставь свои пути, ключи и локаль. `feed.test.ts` нужен вместе с RSS. Письмо, `contact-schema.test.ts` и `contact-form.test.tsx` относятся к демо-форме. Тесты идут на `node:test` через `tsx --test`, без сборки и браузера.
 - [playwright.config.ts](../playwright.config.ts) переносится как есть. Браузеры ставит `npx playwright install`.
 - [tests/e2e](../tests/e2e) написаны под маршруты и тексты шаблона, целиком они не переносятся. Возьми:
   - [fixtures.ts](../tests/e2e/fixtures.ts) как есть: тест падает на любой ошибке в консоли (гидрация, клиентский `MISSING_MESSAGE`) и на 404 любого запроса, кроме самого документа;

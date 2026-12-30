@@ -26,7 +26,7 @@ next-intl разбирает каждую строку перевода как [
 "terms": "I agree to the <link>terms</link> and <strong>privacy policy</strong>",
 "role": "{role, select, admin {Administrator} editor {Editor} other {User}}",
 "step": "{step, selectordinal, one {#st} two {#nd} few {#rd} other {#th}} step",
-"downloads": "{count, number, ::compact-short} {count, plural, one {download} other {downloads}}",
+"downloads": "{count, number, ::compact-short} {form, plural, one {download} other {downloads}}",
 ```
 
 Пять правил, которые стоит знать до первого сообщения:
@@ -145,13 +145,17 @@ t('purchase', { name: 'Alex', count: 1.5 }) // "Alex купил 1,5 товара
 | `{n, number, ::.##}` (3.14159) | 3.14 | 3,14 | 3,14 |
 | `{d, date, ::yyyyMMMd}` (15 марта 2026) | Mar 15, 2026 | 15 мар. 2026 г. | 15 бер. 2026 р. |
 
-В шаблоне скелетон стоит в `downloads`, вместе с `plural` по тому же аргументу:
+В шаблоне скелетон стоит в `downloads`, а форму слова выбирает второй аргумент:
 
 ```json
-"downloads": "{count, number, ::compact-short} {count, plural, one {загрузка} few {загрузки} many {загрузок} other {загрузки}}",
+"downloads": "{count, number, ::compact-short} {form, plural, one {загрузка} few {загрузки} many {загрузок} other {загрузки}}",
 ```
 
-ru: `1 загрузка · 1,5 тыс. загрузок · 1,2 млн загрузок`. Форма слова выбирается по самому числу (1500 → `many`), а не по сокращённой записи «1,5».
+```ts
+t('downloads', { count, form: Math.min(count, 1000) })
+```
+
+ru: `1 загрузка · 1,5 тыс. загрузок · 1,2 млн загрузок`. `plural` ничего не знает о сокращённой записи. С одним аргументом `{count, plural, …}` число 1001 дало бы «1 тыс. загрузка», а 1002 — «1 тыс. загрузки». После «тыс.» и «млн» в en, ru и uk форма всегда та же, что у 1000, поэтому `form` не бывает больше 1000.
 
 ### Глобальные форматы перекрывают встроенные стили
 
@@ -218,7 +222,7 @@ const html = t.markup('terms', {
 // 'I agree to the <a href="/about">terms</a> and <b>privacy policy</b>'
 ```
 
-> **`t.markup` ничего не экранирует.** Значения аргументов и `chunks` вставляются как есть: `t.markup('m', { name: '<img src=x onerror=alert(1)>', … })` для `Hi {name}, <b>welcome</b>` вернёт `Hi <img src=x onerror=alert(1)>, <b>welcome</b>`. Всё, что пришло от пользователя, экранируй **до** передачи в `t.markup`: пакетом `escape-html` или своей функцией в одну строку, как `escapeXml` в [rss.xml/route.ts](../src/app/[locale]/blog/rss.xml/route.ts). Тогда и `chunks`, в которые попадают подставленные значения, будут безопасны. Обычный `t()` тоже не экранирует, но React экранирует текст при рендере. Риск появляется, только когда строка уходит в HTML как есть: `dangerouslySetInnerHTML`, тело письма, конкатенация шаблона.
+> **`t.markup` ничего не экранирует.** Значения аргументов и `chunks` вставляются как есть: `t.markup('m', { name: '<img src=x onerror=alert(1)>', … })` для `Hi {name}, <b>welcome</b>` вернёт `Hi <img src=x onerror=alert(1)>, <b>welcome</b>`. Всё, что пришло от пользователя, экранируй **до** передачи в `t.markup`: пакетом `escape-html` или своей функцией в одну строку, как `escapeXml` в [feed.ts](../src/shared/seo/feed.ts). Тогда и `chunks`, в которые попадают подставленные значения, будут безопасны. Обычный `t()` тоже не экранирует, но React экранирует текст при рендере. Риск появляется, только когда строка уходит в HTML как есть: `dangerouslySetInnerHTML`, тело письма, конкатенация шаблона.
 
 ## Массивы, необязательные ключи: `t.raw` и `t.has`
 
@@ -285,12 +289,13 @@ return <ul>{KEYS.map((key) => <li key={key}>{t(key)}</li>)}</ul>
 ## Как проверять сообщения
 
 - **`npm run check:translations`** ([scripts/check-translations.ts](../scripts/check-translations.ts)) проверяет:
-  - синтаксис ICU, включая обязательный `other`, и пустые строки;
+  - синтаксис ICU, включая обязательный `other`, лишнюю `}` и пустые строки;
   - паритет с en: ключи и типы значений, аргументы и их вид (текст, число, дата), ветки `select` и теги;
   - склонение по числу: если en пишет `{n, plural, …}`, перевод в локали с несколькими формами тоже обязан;
-  - plural- и selectordinal-категории CLDR для каждой локали.
+  - plural- и selectordinal-категории CLDR для каждой локали;
+  - число в ветках plural: `one {один элемент}` в ru выводится и для 21.
 
   Подробнее и про CI — [14-testing.md](./14-testing.md).
 - **Типы** (`createMessagesDeclaration`) проверяют аргументы в коде по `en.json` ([03-translations.md](./03-translations.md)).
-- **Не проверяет никто:** имена форматов внутри сообщений, смысл перевода и баги в самом `en.json`, которые остаются валидным ICU и не расходятся с ru/uk по аргументам и тегам.
+- **Не проверяет никто:** имена форматов внутри сообщений, опечатки в скелетонах (`::compct-short`), смысл перевода и баги в самом `en.json`, которые остаются валидным ICU и не расходятся с ru/uk по аргументам и тегам.
 - Официальный example next-intl использует линтер сообщений `@eloqnt/cli`. В шаблон он не добавлен. Конфиг и сравнение с `check:translations` — в [14-testing.md](./14-testing.md#eloqnt-lint--официальная-опция).

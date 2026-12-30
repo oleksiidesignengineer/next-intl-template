@@ -79,8 +79,8 @@ npm run start
 | `npm run start` | Запуск собранного приложения |
 | `npm run lint` | ESLint: правила `eslint-config-next`, FSD-границы импортов и запрет `next/link` и `useRouter`/`usePathname`/`redirect`/`permanentRedirect` из `next/navigation` |
 | `npm run typecheck` | `next typegen && tsc --noEmit --incremental false`. Сначала генерируются route types, `next/root-params` и `en.d.json.ts`, затем проверяются типы |
-| `npm run check:translations` | Сверка `ru`/`uk` с `en.json`: ключи, типы значений, синтаксис ICU, аргументы (и вид значения: текст, число, дата), склонение по числу, ключи `select`, теги, пустые строки, plural-категории CLDR каждой локали |
-| `npm run test:unit` | Unit-тесты на `node:test` без сборки: matcher proxy, разбор `href` для `Link`, fallback переводов, письмо, рендер формы во всех локалях |
+| `npm run check:translations` | Сверка `ru`/`uk` с `en.json`: ключи, типы значений, синтаксис ICU, аргументы (и вид значения: текст, число, дата), склонение по числу, ключи `select`, теги, пустые строки, plural-категории CLDR каждой локали, повторы ключей |
+| `npm run test:unit` | Unit-тесты на `node:test` без сборки: matcher proxy, разбор `href` для `Link`, fallback переводов, письмо, схема и рендер формы, сам `check:translations` |
 | `npm run test:e2e` | Playwright против **production-сборки** (сначала `npm run build`) |
 | `npm test` | `test:unit`, затем `test:e2e` |
 
@@ -95,7 +95,7 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) прогоняет п�
 
 ## Переменная `SITE_URL`
 
-Канонический origin сайта. От него строятся `metadataBase`, canonical, hreflang, `sitemap.xml` и `robots.txt` ([src/shared/config/site.ts](src/shared/config/site.ts)). Значение выбирается по порядку:
+Канонический origin сайта, без пути. От него строятся `metadataBase`, canonical, hreflang, `sitemap.xml` и `robots.txt` ([src/shared/config/site.ts](src/shared/config/site.ts)). Значение выбирается по порядку:
 
 1. `SITE_URL` из окружения;
 2. `https://$VERCEL_PROJECT_PRODUCTION_URL` (системная переменная Vercel с production-доменом проекта, задаётся и в preview);

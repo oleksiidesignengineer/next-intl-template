@@ -57,7 +57,7 @@ Next.js ждёт готовый статический результат и о�
 
 ```ts
 // example: src/proxy.ts, run on a copy of the template
-const handleI18nRouting = createMiddleware(routing)
+// byVisitor, byUrl and handleI18nRouting() stay as they are in the template.
 
 export default function proxy(request: NextRequest) {
   const response = handleI18nRouting(request)
@@ -69,7 +69,8 @@ export default function proxy(request: NextRequest) {
   ).pathname.split('/')
   // Any path without a route: [...rest] answers with the localized 404.
   if (section === 'orders' && !isOrderId(id)) {
-    return NextResponse.rewrite(new URL(`/${locale}/404`, request.url))
+    // The headers of next-intl carry Set-Cookie: NEXT_LOCALE.
+    return NextResponse.rewrite(new URL(`/${locale}/404`, request.url), { headers: response.headers })
   }
   return response
 }
@@ -138,13 +139,14 @@ Next.js рендерит `not-found.tsx` сегмента, только когд
 - **Свои `<html lang="en">` и `<body>`.** Root layout над файлом нет. Сервер отвечает пустой оболочкой, страницу целиком рисует браузер, гидрировать нечего, поэтому свой `<html>` безопасен. Проверено в Chromium, Firefox и WebKit. **Условие — catch-all `[...rest]` на месте.** Без него `/ru/foo` не находит маршрута, Next.js отдаёт этот файл готовым HTML внутри своего `<html>`, и `next dev` сообщает об ошибке гидрации.
 - **`<title>` задан элементом.** Экспорт `metadata` здесь не применяется, а React поднимает `<title>` в `<head>`.
 - **Стили инлайновые.** Глобальный CSS подключается в `[locale]/layout.tsx` и сюда не попадает.
-- **Текст английский, ссылка ведёт через `next/link` на `/`.** Локали нет, переводов тоже, а на `/` proxy сам уведёт посетителя на его язык. ESLint запрещает `next/link` везде, кроме этого файла.
+- **Текст английский, ссылка ведёт на `/`.** Локали нет, переводов тоже, а на `/` proxy сам уведёт посетителя на его язык.
+- **Ссылка — обычный `<a href="/">`, а не `next/link`.** Полная загрузка заменяет `<html>` этой страницы. При клиентском переходе React снял бы `lang` с `<html>` следующей страницы. То же будет, если `<Link>` со страницы без префикса ведёт на путь с точкой (`/blog/v1.2`), а посетитель нажмёт «Назад». Не ставь точки в адресах страниц.
 
 `global-not-found.tsx`, который для такого случая предлагает документация next-intl, здесь не нужен. Он срабатывает, когда URL не соответствует ни одному маршруту, а `[locale]` вместе с `[...rest]` принимают любой путь.
 
 В `next dev` на URL из одного сегмента (`/unknown.txt`) консоль покажет «Could not validate `instant` because an error prevented the target segment from rendering». Это проверка мгновенной навигации споткнулась о `notFound()`, сама 404 работает.
 
-e2e проверяет статус, `lang="en"` и заголовок вкладки на `/api/does-not-exist`, `/unknown.txt` и `/nested/unknown.txt`.
+e2e проверяет статус, `lang="en"` и заголовок вкладки на `/api/does-not-exist`, `/unknown.txt` и `/nested/unknown.txt`, а ещё `lang` главной после «Go home».
 
 ## `notFound()` в Server Action
 
@@ -205,8 +207,9 @@ export default function ErrorBoundary({ error, retry }: Pick<ErrorInfo, 'error' 
 - Глобальные стили не подключаются, поэтому стили инлайновые.
 - `metadata` и `generateMetadata` не поддерживаются, потому что это Client Component. Заголовок вкладки задаёт React `<title>`, без него он был бы пустым.
 - next-intl недоступен: `NextIntlClientProvider` живёт в том самом layout, который упал. Поэтому текст на английском. `retry` и `ErrorInfo` такие же, как в `error.tsx`.
+- `role="alert"` стоит по той же причине, что в `error.tsx`: страница меняется без загрузки, и скринридер иначе промолчит.
 
-e2e `global-error` не проверяет. Проверить вручную можно так: временно добавь в `[locale]/layout.tsx` Client Component, который бросает ошибку после клика (как `ErrorTrigger`), и нажми его на production-сборке. Откроется `global-error` с `lang="en"`, заголовком «Something went wrong» и без шапки, а «Try again» вызовет `retry()` и вернёт страницу. Безусловный `throw` в layout для этого не годится: `next build` на нём падает.
+e2e ([forms-errors.spec.ts](../tests/e2e/forms-errors.spec.ts)) вызывает `global-error` без правки кода: `document.cookie` в тесте бросает ошибку, а next-intl пишет cookie внутри transition переключателя языка, который стоит в root layout. Проверяется английский текст, `lang="en"`, заголовок вкладки и возврат страницы по «Try again».
 
 ## Логирование
 
@@ -221,7 +224,7 @@ useEffect(() => {
 
 - `captureException` принимает любое значение. Если `digest` нужен отдельно, сначала сузь тип: `error instanceof Error && 'digest' in error`.
 - Пользователю показывай только переведённый `t('description')`, без `message`.
-- В production ошибка Server Component приходит в клиентскую границу без исходного `message`, только с `digest`. Полную серверную ошибку лови на сервере, через `onRequestError` в [`instrumentation.ts`](https://nextjs.org/docs/app/api-reference/file-conventions/instrumentation#onrequesterror-optional).
+- В production ошибка Server Component приходит в клиентскую границу без исходного `message`, только с `digest`. Полную серверную ошибку лови на сервере, через `onRequestError` в [`instrumentation.ts`](https://nextjs.org/docs/app/api-reference/file-conventions/instrumentation#onrequesterror-optional). Ошибок из `proxy.ts` он не видит (Next.js 16.5.3), хотя документация их обещает: они есть только в логе сервера.
 - Ошибки переводов (`MISSING_MESSAGE` и другие) логирует `onError` в `request.ts`, но только на сервере. На клиенте `MISSING_MESSAGE` пишет в консоль обработчик next-intl по умолчанию. См. раздел про `onError` в [01-setup.md](./01-setup.md#ошибки-onerror-и-getmessagefallback).
 
 ## Опции, которых в шаблоне нет
@@ -245,7 +248,7 @@ API экспериментальный, нужен `experimental: { authInterrup
   ```ts
   // example: in the proxy() from the 404 recipe above, before `return response`
   if (section === 'orders' && !request.cookies.has('session')) {
-    return NextResponse.rewrite(new URL(`/${locale}/denied`, request.url))
+    return NextResponse.rewrite(new URL(`/${locale}/denied`, request.url), { headers: response.headers })
   }
   ```
 

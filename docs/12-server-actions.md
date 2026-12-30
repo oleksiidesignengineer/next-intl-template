@@ -38,9 +38,9 @@ Error: `import('next/root-params').locale()` was used inside a Server Action. Th
 
 Ждать, что это изменится, не стоит: поддержку Next.js обещает только для Route Handlers, остальные ограничения та же страница называет постоянными: «Most of these are permanent constraints of how root parameters work». Action не привязан к маршруту, и при вызове из разных root layout значение было бы неоднозначным. В примерах next-intl action тоже принимает `locale` аргументом.
 
-**Action — отдельный POST, и он проходит через proxy.** Пользователь открыл `/contact` на английском, в другой вкладке переключился на русский (cookie `NEXT_LOCALE=ru`) и отправил форму. POST на `/contact` получает 307 на `/ru/contact`, но action знает свою локаль, и ошибки остаются на языке страницы, которую видит пользователь: английские.
+**Action — отдельный POST, и он проходит через proxy.** Пользователь открыл `/contact` на английском, в другой вкладке переключился на русский (cookie `NEXT_LOCALE=ru`) и отправил форму. POST клиентского роутера proxy не редиректит, а action знает свою локаль, поэтому ошибки приходят на языке страницы, которую видит пользователь: английские.
 
-Остаётся один край — тот же сценарий без JS. Браузер сам идёт за 307, и сервер рендерит `/ru/contact`: страница русская, а ошибки английские, на bound-локали `en`. Редирект бывает только у POST на страницу дефолтной локали без префикса (`as-needed`). Префиксный `/ru/contact` с cookie `uk` proxy не трогает, и ошибки приходят по-русски.
+Остаётся один край — тот же сценарий без JS. Такой POST — загрузка страницы, он получает 307 на `/ru/contact`. Браузер идёт за редиректом, и сервер рендерит `/ru/contact`: страница русская, а ошибки английские, на bound-локали `en`. Редирект бывает только у такого POST на страницу дефолтной локали без префикса (`as-needed`). Префиксный `/ru/contact` с cookie `uk` proxy не трогает, и ошибки приходят по-русски.
 
 ### Как это сделано
 
@@ -123,10 +123,12 @@ export function buildContactSchema(t: ContactErrorsT) {
   return z.object({
     email: z
       .string()
+      .trim()
       .min(1, t('emailRequired'))
-      .pipe(z.email(t('emailInvalid'))),
+      .pipe(z.email({ pattern: EMAIL, error: t('emailInvalid') })),
     message: z
       .string()
+      .trim()
       .min(MESSAGE_MIN, t('messageTooShort', { min: MESSAGE_MIN }))
       .max(MESSAGE_MAX, t('messageTooLong', { max: MESSAGE_MAX })),
   })
@@ -137,6 +139,8 @@ export function buildContactSchema(t: ContactErrorsT) {
 - **`ContactErrorsT`** выводится из `getTranslations`: `Awaited<ReturnType<typeof getTranslations<'contact.errors'>>>`. Ключи и ICU-аргументы `t` внутри фабрики проверяются по `en.json` ([03-translations.md](./03-translations.md)).
 - **`z.email()` вместо `z.string().email()`.** В zod 4 метод `.email()` у строки помечен ``@deprecated Use `z.email()` instead.``
 - **Почему `.pipe`, а не цепочка.** Проверки внутри одной схемы zod выполняет все. Для пустой строки цепочка `.min(1).email()` даёт сразу две ошибки: `too_small` и `invalid_format`. `.pipe` запускает `z.email()`, только если `.min(1)` прошла. Пустое поле получает «Введи email», а `bad` получает «Введи корректный email».
+- **`EMAIL` — выражение zod с буквами любого языка.** Стандартное знает только латиницу и отказывает `user@пример.рф` и `info@пошта.укр`, даже в виде `user@xn--e1afmkfd.xn--p1ai`, который отправляет Chromium. Если почтовый провайдер требует домен в ASCII, переведи его через `domainToASCII` из `node:url`.
+- **`.trim()` стоит до лимитов**, иначе сообщение из десяти пробелов проходит. Перенос строки из `<textarea>` браузер присылает двумя символами, CRLF. `readText` в [actions.ts](../src/features/contact/api/actions.ts) возвращает LF, и лимит видит столько же символов, сколько посетитель.
 - **Лимиты считаются в code points** (с zod 4.5). Шесть эмодзи `😀` — это 6 символов для `.min()` и `.max()`, хотя `'😀'.repeat(6).length === 12`. Если хранилище ограничивает длину в байтах или UTF-16 units, проверяй этот лимит отдельно.
 
 Action берёт первую ошибку каждого поля. `z.flattenError` группирует сообщения по полям, и они уже переведены:
@@ -243,15 +247,22 @@ schema.safeParse(values, { error: z.locales[locale]().localeError })
     // The action runs on the server, so secrets stay on the server. In a real
     // project add a rate limit or captcha: the address is not verified.
     await saveMessage(parsed.data)
-    const email = await buildConfirmationEmail(locale, new Date())
-    await sendEmail({ to: values.email, ...email })
-    return { status: 'success' }
-  } catch {
+  } catch (error) {
+    console.error('[contact] message not saved', error)
     return { status: 'error', formError: t('unknown'), values }
   }
+
+  try {
+    const email = await buildConfirmationEmail(locale, new Date())
+    await sendEmail({ to: parsed.data.email, ...email })
+  } catch (error) {
+    // The message is stored. An error here would make the visitor send it twice.
+    console.error('[contact] confirmation not sent', error)
+  }
+  return { status: 'success' }
 ```
 
-`saveMessage` и `sendEmail` — заглушки: в dev они печатают обращение и письмо в консоль, в production ничего не сохраняют и не отправляют. Замени обе: пока `saveMessage` пустая, посетитель видит «получено», а обращение пропадает. Письмо собирает [confirmation-email.ts](../src/features/contact/api/confirmation-email.ts):
+Обе ошибки попадают в лог сервера: посетителю причину не показывают, и без лога сбой формы никто не заметит. `saveMessage` и `sendEmail` — заглушки: в dev они печатают обращение и письмо в консоль, в production ничего не сохраняют и не отправляют. Замени обе: пока `saveMessage` пустая, посетитель видит «получено», а обращение пропадает. Письмо собирает [confirmation-email.ts](../src/features/contact/api/confirmation-email.ts):
 
 ```ts
 export async function buildConfirmationEmail(locale: Locale, receivedAt: Date) {
@@ -322,16 +333,40 @@ const values = state.status === 'error' ? state.values : undefined
 ```tsx
 export function ContactForm({ action }: Props) {
   const t = useTranslations('contactForm')
-  const [state, formAction, pending] = useActionState(action, INITIAL_STATE)
+  const formRef = useRef<HTMLFormElement>(null)
+  // The HTML from the server needs the bare Server Action, or the form would not
+  // work without JavaScript. The browser calls it through send().
+  const [state, formAction, pending] = useActionState(
+    typeof window === 'undefined' ? action : send,
+    INITIAL_STATE
+  )
 
-  useEffect(() => {
-    if (state.status === 'success') toast.success(t('successToast'))
-  }, [state, t])
+  async function send(previous: ContactFormState, formData: FormData): Promise<ContactFormState> {
+    try {
+      const next = await action(previous, formData)
+      if (next.status === 'success') toast.success(t('successToast'))
+      return next
+    } catch (error) {
+      unstable_rethrow(error) // redirect() and notFound() of an action
+      console.error(error)
+      return {
+        status: 'error',
+        formError: t('failed'),
+        values: {
+          email: String(formData.get('email') ?? ''),
+          message: String(formData.get('message') ?? ''),
+        },
+      }
+    }
+  }
 ```
 
 - `pending` блокирует кнопку и меняет её текст на «Отправляем…».
 - Ошибки полей связаны с инпутами через `aria-invalid` и `aria-describedby` и объявляются как `role="alert"`.
-- **Toast — в `useEffect`, а не в action.** Action выполняется на сервере и не может вызвать клиентский UI. Успех передаётся через `state`, клиент на него реагирует. Каждый ответ action — новый объект, поэтому повторная успешная отправка снова покажет toast. Рядом форма рендерит `<p role="status">` с тем же текстом: он есть и в серверном HTML, поэтому успех виден и без JS.
+- **`send` ловит ошибку самого запроса.** Он может не дойти до action: нет сети, вышел новый деплой, тело больше 1 МБ. Без `try/catch` ошибка заменила бы страницу на `error.tsx`, и текст посетителя пропал бы. `unstable_rethrow` пропускает дальше `redirect()` и `notFound()` из action. На сервере `useActionState` получает сам action: с обёрткой отправка без JS не работает.
+- **Toast — в `send`, а не в action и не в `useEffect`.** Action выполняется на сервере и не может вызвать клиентский UI. А эффекты Next.js запускает снова каждый раз, когда посетитель возвращается на страницу: она не размонтируется, а прячется ([02-app-router.md](./02-app-router.md#prefetch-optimisticrouting-и-скрытые-страницы)). Рядом форма рендерит `<p role="status">` с тем же текстом: он есть и в серверном HTML, поэтому успех виден и без JS.
+- **После ошибки фокус встаёт в первое неверное поле** (`useEffect` по `state`): заблокированная кнопка его теряет, а скринридер в поле прочитает текст ошибки.
+- **Пока action выполняется, переход по ссылке ждёт его ответа.** React объединяет незавершённые transitions. Долгую работу, например отправку письма, вынеси в очередь.
 - **`useTranslations('contactForm')` работает, потому что page оборачивает форму в `<ClientMessages namespaces={['contactForm']}>`.** Корневой layout отдаёт клиенту только namespace `error` ([03-translations.md](./03-translations.md)). Если забыть обёртку, next-intl на клиенте пишет `MISSING_MESSAGE` в консоль, и e2e-фикстура валит тест.
 - **Строки формы вынесены в отдельный namespace `contactForm`**: подписи, плейсхолдеры, кнопка, toast. Namespace `contact` (заголовок, вступление, `errors`) нужен только на сервере. Ошибки action возвращает уже переведёнными, поэтому `contact.errors` на клиент не уходит. e2e проверяет, что `/ru/contact` отдаёт клиенту `contactForm`, но не `contact`.
 

@@ -4,9 +4,9 @@
 
 | Слой | Команда | Ловит | Не ловит |
 |---|---|---|---|
-| Типы | `npm run typecheck` | несуществующие ключи и namespace, неверные ICU-аргументы (`t('items', { count: 'x' })`), params маршрутов (`PageProps`, `LayoutProps`) | всё, что в `ru.json` и `uk.json`: типы строятся только из `en.json` |
-| Файлы сообщений | `npm run check:translations` | расхождение ключей и типов значений, пустые строки, битый ICU, потерянные аргументы и их вид (дата, `plural`), ветки `select` и теги, неполные plural-категории | что из этого реально рендерится и попадает на клиент |
-| Unit | `npm run test:unit` | matcher proxy, разбор `href`, fallback по ключам, письмо и клиентский компонент в каждой локали | всё, что делает Next.js: роутинг, гидрацию, какие namespace страница отдаёт клиенту |
+| Типы | `npm run typecheck` | несуществующие ключи и namespace, неверные ICU-аргументы (`t('items', { count: 'x' })`), сами строгие типы ([i18n-types.ts](../tests/unit/i18n-types.ts)), params маршрутов (`PageProps`, `LayoutProps`) | всё, что в `ru.json` и `uk.json`: типы строятся только из `en.json` |
+| Файлы сообщений | `npm run check:translations` | расхождение ключей и типов значений, пустые строки, битый ICU, потерянные аргументы и их вид (дата, `plural`), ветки `select` и теги, неполные plural-категории, потерянное число, повтор ключа | что из этого реально рендерится и попадает на клиент |
+| Unit | `npm run test:unit` | matcher proxy, разбор `href`, fallback по ключам, схему формы, экранирование RSS, письмо и клиентский компонент в каждой локали, сам `check:translations` | всё, что делает Next.js: роутинг, гидрацию, какие namespace страница отдаёт клиенту |
 | Поведение | `npm run test:e2e` | роутинг, 404, SEO, сообщения на клиенте, гидрацию, формы, LangSwitcher, посты по языкам, ширину на телефоне | смысл перевода |
 
 `npm test` запускает сначала unit, потом e2e. Плюс `npm run lint`: ESLint с правилами `eslint-config-next`, FSD-границами импортов и запретом `next/link` и `useRouter`/`usePathname`/`redirect`/`permanentRedirect` из `next/navigation`: они не знают о префиксе локали и `pathnames`.
@@ -28,8 +28,10 @@
 **Для всех локалей, включая исходную:**
 
 4. **Нет пустых строк.** `''` — это значение. Fallback на `defaultLocale` из [load-messages.ts](../src/shared/i18n/load-messages.ts) к нему не применяется, и UI покажет пустое место.
-5. **Синтаксис ICU.** Каждое сообщение разбирается `@formatjs/icu-messageformat-parser` с `requiresOtherClause: true`. Ловятся незакрытые скобки и теги, `plural` или `select` без `other`.
+5. **Синтаксис ICU.** Каждое сообщение разбирается `@formatjs/icu-messageformat-parser` с `requiresOtherClause: true`. Ловятся незакрытые и лишние скобки, незакрытые теги, `plural` или `select` без `other`.
 6. **Plural-категории CLDR.** В `plural` и `selectordinal` нет категорий, которых у локали не бывает. Если сообщение расписывает хоть одну категорию кроме `other`, оно расписывает все. Для ru и uk это `one`, `few`, `many`, `other`.
+7. **Число в ветках plural.** Если его печатает `other`, его печатает и каждая категория, в которую входит несколько чисел: ru `one` — это 1, 21, 31…, и `one {один элемент}` показался бы для 21.
+8. **JSON.** Файл разбирается, ни один ключ не записан дважды: `JSON.parse` молча оставляет последний.
 
 Список локалей берётся из `routing.locales`, поэтому новая локаль попадает в проверку сама. Скрипт выходит с кодом 1 при любой проблеме, и CI на этом останавливается.
 
@@ -75,7 +77,8 @@
 
 - **Какие namespace уходят на клиент.** Namespace передаются по страницам через `<ClientMessages>`, и забытый ловит e2e ([ниже](#фикстура-любая-ошибка-в-консоли-валит-тест)).
 - **Опечатки и смысловые ошибки в самом `en.json`**, если сообщение остаётся валидным ICU. Сверять не с чем: такое видно только в e2e-тестах, которые проверяют текст, и на ревью. Аргумент, потерянный в `en.json` (например, съеденный апострофом в `'{name}'`), всё же всплывёт: у остальных локалей скрипт сообщит `unknown argument {name}`. Проверено мутацией.
-- **Имена форматов внутри сообщений** (`long` в `{date, date, long}`) и смысл перевода.
+- **Имена форматов внутри сообщений** (`long` в `{date, date, long}`), опечатки в number-скелетонах (`::compct-short`) и смысл перевода.
+- **Содержимое массивов и `<br/>`** ([04-icu-messages.md](./04-icu-messages.md)).
 - **Неиспользуемые ключи.**
 
 ### `eloqnt lint` — официальная опция
@@ -108,11 +111,16 @@ export default defineConfig({
 
 ## Unit-тесты
 
-[tests/unit](../tests/unit) — 15 тестов на `node:test` (запуск через `tsx --test`), без браузера и без сборки. `npm run test:unit` можно гонять сразу после `npm ci`, на шаблоне он занимает меньше секунды.
+[tests/unit](../tests/unit) — 23 теста на `node:test` (запуск через `tsx --test`), без браузера и без сборки. `npm run test:unit` можно гонять сразу после `npm ci`, на шаблоне он занимает около секунды.
 
-- **[proxy-matcher.test.ts](../tests/unit/proxy-matcher.test.ts)** проверяет matcher из [src/proxy.ts](../src/proxy.ts). Matcher решает, какие запросы вообще получают обработку локали, и слишком широкое исключение молча ломает страницы дефолтной локали. Тест требует, чтобы proxy срабатывал на страницах, включая `/apiary` и `/api-docs`. И чтобы пропускал `/api`, `/_next`, `/_vercel`, файлы с точкой и `opengraph-image` на любой глубине. Отдельный тест закрепляет компромисс стандартного matcher next-intl: любой путь с точкой, в том числе slug вроде `/blog/v1.2`, идёт мимо proxy, поэтому точки в URL страниц не используй. Next читает `config.matcher` статически, поэтому тест берёт литерал из файла как текст и не импортирует proxy. Проверка идёт через `unstable_doesMiddlewareMatch` из `next/experimental/testing/server` (API экспериментальный, имя осталось от middleware).
+- **[proxy-matcher.test.ts](../tests/unit/proxy-matcher.test.ts)** проверяет matcher из [src/proxy.ts](../src/proxy.ts). Matcher решает, какие запросы вообще получают обработку локали, и слишком широкое исключение молча ломает страницы дефолтной локали. Тест требует, чтобы proxy срабатывал на страницах, включая `/apiary` и `/api-docs`. И чтобы пропускал `/api`, `/_next`, `/_vercel`, файлы с точкой и `opengraph-image` на любой глубине. Отдельный тест закрепляет компромисс стандартного matcher next-intl: любой путь с точкой, в том числе slug вроде `/blog/v1.2`, идёт мимо proxy, поэтому точки в URL страниц не используй. Next читает `config.matcher` статически, поэтому тест берёт строку или массив строк из файла как текст и не импортирует proxy. Проверка идёт через `unstable_doesMiddlewareMatch` из `next/experimental/testing/server` (API экспериментальный, имя осталось от middleware).
 - **[href.test.ts](../tests/unit/href.test.ts)** проверяет `splitHref` и `toLinkHref` из [src/shared/lib/href.ts](../src/shared/lib/href.ts). Внутренний путь с query или hash разбирается в объект, чтобы обёртка `Link` применила `pathnames`. Якоря (`#faq`), голый query (`?page=2`), внешние и относительные ссылки, `mailto:` и `tel:` остаются строкой. Protocol-relative `//cdn…` обёртка превращает в `https://cdn…`, иначе next-intl добавил бы к нему префикс локали.
-- **[messages.test.ts](../tests/unit/messages.test.ts)** проверяет fallback: частично переведённый namespace сохраняет остальные ключи из `en`, а общие словари при слиянии не портятся. И письмо из [confirmation-email.ts](../src/features/contact/api/confirmation-email.ts) в каждой локали: тема на языке получателя, `<html lang dir>`, ссылка с префиксом локали, дата в `TIME_ZONE`, а не в поясе машины, ни одного необработанного тега. Это же доказывает, что `loadMessages` работает вне Next.js — в cron или воркере очереди.
+- **[localize-path.test.ts](../tests/unit/localize-path.test.ts)** проверяет `localizePath`: префикс, локализованный путь, query и hash. На нём построены canonical, hreflang, sitemap и RSS.
+- **[messages.test.ts](../tests/unit/messages.test.ts)** проверяет fallback: частично переведённый namespace сохраняет остальные ключи из `en`, `loadMessages` подставляет пропущенный ключ в каждой локали, а общие словари при слиянии не портятся. И письмо из [confirmation-email.ts](../src/features/contact/api/confirmation-email.ts) в каждой локали: тема на языке получателя, `<html lang dir>`, ссылка с префиксом локали, дата в `TIME_ZONE`, а не в поясе машины, ни одного необработанного тега. Это же доказывает, что `loadMessages` работает вне Next.js — в cron или воркере очереди.
+- **[contact-schema.test.ts](../tests/unit/contact-schema.test.ts)** проверяет правила формы: адреса в национальных доменах, один адрес, лимиты 10 и 1000 символов без пробелов по краям.
+- **[feed.test.ts](../tests/unit/feed.test.ts)** проверяет `escapeXml`: заголовок из CMS не ломает RSS.
+- **[check-translations.test.ts](../tests/unit/check-translations.test.ts)** портит копию `ru.json` пятнадцатью способами и ждёт сообщения о каждом. Кроме этого скрипта, словари `ru` и `uk` не проверяет никто, поэтому проверен и он сам. Если `ru` в проекте нет, возьми в тесте другую локаль.
+- **[i18n-types.ts](../tests/unit/i18n-types.ts)** не запускается, его проверяют `tsc` и `next build`. Если строгие типы сообщений, форматов или локали пропадут, `@ts-expect-error` окажется лишним, и проверка упадёт.
 - **[contact-form.test.tsx](../tests/unit/contact-form.test.tsx)** рендерит клиентский компонент, см. ниже.
 
 ### Тест компонента
@@ -227,15 +235,15 @@ npx playwright test -g "language switcher"
 
 ### Что покрыто
 
-82 теста в пяти файлах, каждый прогоняется в трёх движках (246 прогонов, около 45 секунд на ноутбуке):
+95 тестов в пяти файлах, каждый прогоняется в трёх движках (285 прогонов, около минуты на ноутбуке):
 
 | Файл | Тестов | Что проверяет |
 |---|---|---|
-| [routing.spec.ts](../tests/e2e/routing.spec.ts) | 21 | `/` редиректит по `Accept-Language`, а нейтральному браузеру (`en-US`) отдаёт `en` без префикса; любой URL без префикса (`/about`) уводит на язык из `Accept-Language` или cookie; cookie `NEXT_LOCALE` важнее `Accept-Language`; proxy ставит сессионную cookie (без `Max-Age`/`Expires`, `Path=/`, `SameSite=lax`) только на document-запросах, а на `Sec-Fetch-Dest: empty` — нет; `/en/blog` → `/blog` (`as-needed`); `<html lang dir>` в каждой локали; локализованные пути `/about`, `/ru/o-nas`, `/uk/pro-nas` и редирект `/ru/about` → `/ru/o-nas`; `Link` сохраняет маппинг пути вместе с query; 404 — неизвестный путь в локали и неизвестный slug с переведённым заголовком вкладки, slug со знаком процента (`/blog/100%25`), неизвестный первый сегмент (`/xx/about` — 404 дефолтной локали с шапкой), пути мимо proxy (`/api/does-not-exist`, `/unknown.txt`, `/nested/unknown.txt`) — английская корневая `not-found.tsx` |
-| [seo.spec.ts](../tests/e2e/seo.spec.ts) | 10 | canonical + hreflang для всех локалей и `x-default`; свои OG-теги страницы и `og:image` на `/<locale>/opengraph-image` (200, `image/png`); картинка `en` без редиректа, для неизвестной локали — 404; шаблон `title`; JSON-LD с `inLanguage`; `noindex` у демо и его отсутствие у контентных страниц; sitemap (по `<url>` на страницу × локаль, `x-default`, без `/demo/`); robots.txt; защитные заголовки и отсутствие hreflang в `Link`-заголовке proxy |
-| [i18n.spec.ts](../tests/e2e/i18n.spec.ts) | 36 | обход 9 страниц × все локали: статус 200, `lang`, ни одной ошибки в консоли, ни пикселя горизонтальной прокрутки на ширине 360 px в `ltr` и `rtl`; шапка отражается в RTL; какие namespace уходят на клиент (layout — только `error`; `/contact` добавляет `contactForm`, а серверный `contact` не отдаёт); LangSwitcher (серверный рендер с нативными названиями, сохранение локализованного пути, многозначного query и cookie, переход на дефолтную локаль, slug поста на новом языке); ICU-демо (plural по CLDR, `selectordinal`, форматы на сервере, относительное время в браузере) |
-| [blog.spec.ts](../tests/e2e/blog.spec.ts) | 10 | свой slug у каждого языка: английская ссылка в русском браузере приводит на русский пост, переключатель открывает slug выбранного языка, hreflang и canonical указывают на свои адреса; статья есть в HTML без JS, а клик из списка работает с отключённой сетью; пост без перевода: 200, пометка, `lang` на тексте, canonical на оригинал, нет в списке, hreflang и sitemap; RSS каждой локали и 404 для неизвестной |
-| [forms-errors.spec.ts](../tests/e2e/forms-errors.spec.ts) | 5 | форма: переведённые ошибки и сохранение ввода; после успеха — строка `role="status"` в форме, toast, очистка формы и локализованная подпись региона уведомлений; отправка без JS: текст ошибки на языке страницы, сохранённый ввод и подтверждение успеха в той же строке `role="status"`; error boundary на языке страницы и восстановление через `retry` |
+| [routing.spec.ts](../tests/e2e/routing.spec.ts) | 25 | `/` редиректит по `Accept-Language`, а нейтральному браузеру (`en-US`) отдаёт `en` без префикса; любой URL без префикса (`/about`) уводит на язык из `Accept-Language` или cookie; cookie `NEXT_LOCALE` важнее `Accept-Language`; запросы клиентского роутера остаются на языке URL; редирект сохраняет query, а `/en/…` записывает cookie `en`; proxy ставит сессионную cookie (без `Max-Age`/`Expires`, `Path=/`, `SameSite=lax`) только на document-запросах, а на `Sec-Fetch-Dest: empty` — нет; `/en/blog` → `/blog` (`as-needed`); `<html lang dir>` в каждой локали; локализованные пути `/about`, `/ru/o-nas`, `/uk/pro-nas` и редирект `/ru/about` → `/ru/o-nas`; `Link` сохраняет маппинг пути вместе с query; 404 — неизвестный путь в локали и неизвестный slug с переведённым заголовком вкладки, slug со знаком процента (`/blog/100%25`), неизвестный первый сегмент (`/xx/about` — 404 дефолтной локали с шапкой), пути мимо proxy (`/api/does-not-exist`, `/unknown.txt`, `/nested/unknown.txt`) — английская корневая `not-found.tsx`, после её «Go home» у главной есть `lang` |
+| [seo.spec.ts](../tests/e2e/seo.spec.ts) | 12 | canonical + hreflang для всех локалей и `x-default`; свои OG-теги страницы и `og:image` на `/<locale>/opengraph-image` (200, `image/png`); картинка `en` без редиректа, для неизвестной локали — 404; картинка и RSS отдаются из пререндера; шаблон `title`; JSON-LD с `inLanguage`; `noindex` у демо и его отсутствие у контентных страниц; sitemap (по `<url>` на страницу × локаль, `x-default`, без `/demo/`), каждый его URL отвечает 200 без редиректа, а canonical и hreflang в `<head>` совпадают с sitemap; robots.txt; защитные заголовки и отсутствие hreflang в `Link`-заголовке proxy |
+| [i18n.spec.ts](../tests/e2e/i18n.spec.ts) | 39 | обход 9 страниц × все локали: статус 200, `lang`, ни одной ошибки в консоли, ни пикселя горизонтальной прокрутки на ширине 360 px в `ltr` и `rtl`; слово шире экрана переносится; шапка отражается в RTL; какие namespace уходят на клиент с каждой страницы (layout — только `error`; `/contact` добавляет `contactForm`, а серверный `contact` не отдаёт); LangSwitcher (серверный рендер с нативными названиями, сохранение локализованного пути, многозначного query и cookie, переход на дефолтную локаль, slug поста на новом языке, выбор до гидрации, значение после перезагрузки, замена записи в истории); ICU-демо (plural по CLDR, `selectordinal`, форматы на сервере, относительное время в браузере) |
+| [blog.spec.ts](../tests/e2e/blog.spec.ts) | 10 | свой slug у каждого языка: английская ссылка в русском браузере приводит на русский пост, переключатель открывает slug выбранного языка, hreflang и canonical указывают на свои адреса; статья есть в HTML без JS, а клик по каждому посту из списка работает с отключённой сетью; пост без перевода: 200, пометка, `lang` на тексте, canonical на оригинал, нет в списке, hreflang и sitemap; RSS каждой локали (ссылки, даты, порядок) и 404 для неизвестной |
+| [forms-errors.spec.ts](../tests/e2e/forms-errors.spec.ts) | 9 | форма: переведённые ошибки, фокус и сохранение ввода, в том числе когда запрос не дошёл до сервера; toast не повторяется при возвращении на страницу; подменённая локаль даёт английский ответ, а не 500; `global-error`; после успеха — строка `role="status"` в форме, toast, очистка формы и локализованная подпись региона уведомлений; отправка без JS: текст ошибки на языке страницы, сохранённый ввод и подтверждение успеха в той же строке `role="status"`; error boundary на языке страницы и восстановление через `retry` |
 
 Пять приёмов, которые пригодятся в своём проекте:
 
@@ -321,12 +329,14 @@ export const test = base.extend<{ consoleErrors: string[] }>({
 
 `SITE_URL: https://example.com` задан на уровне job, поэтому сборка и тесты видят одно значение. В CI Playwright запрещает `test.only` (`forbidOnly`), делает один повтор упавшего теста и снимает trace на повторе (`trace: 'on-first-retry'`). Репортер `github` выводит ошибки аннотациями в PR, `html` собирает отчёт для артефакта. Сервер не переиспользуется: `PW_REUSE_SERVER` в CI не задан.
 
+Кеш `.next/cache` не сохраняется, поэтому сборка пишет «No build cache found»: на шаблоне он экономит около 2 секунд. Когда сборка станет долгой, добавь `actions/cache` по [руководству Next.js](https://nextjs.org/docs/app/guides/ci-build-caching).
+
 ## Как добавить тест
 
 ### Новая страница
 
 1. Добавь путь в `PAGES` в [i18n.spec.ts](../tests/e2e/i18n.spec.ts). Обход отрендерит страницу во всех локалях и упадёт на любой ошибке в консоли. Для страницы с локализованным путём укажи канонический: `/ru/about` редиректит на `/ru/o-nas`, и `page.goto` идёт за редиректом.
-2. Если на странице есть клиентские островки, допиши в `messages sent to the client` проверку: её namespace уходят на этой странице и не уходят на соседних.
+2. Если на странице есть клиентские островки, допиши их namespace в `islands` теста «every page ships `error` and the namespaces of its own islands». Он проверит, что на этой странице они уходят на клиент, а на остальных нет.
 3. Если у страницы локализованный путь, добавь его в кейсы `localized pathnames` ([routing.spec.ts](../tests/e2e/routing.spec.ts)) и в проверку sitemap ([seo.spec.ts](../tests/e2e/seo.spec.ts)).
 4. Служебная страница с `noindex` — проверь мету `robots` и отсутствие в sitemap, как у `/demo/*`.
 5. Для состояний после действия (ошибки, toast, модалки) напиши тест, который до них доходит, и проверь текст на нелатинской локали.
@@ -349,7 +359,7 @@ test('pricing renders localized prices', async ({ page }) => {
 ### Новая локаль
 
 1. `check:translations` и e2e подхватят её сами. Скрипт берёт список из `routing.locales`, а `LOCALES` в [fixtures.ts](../tests/e2e/fixtures.ts) — это тот же `routing.locales`. Обход страниц с проверкой ширины 360 px и тест `<html lang dir>` пройдут по новой локали без правок. Проверено на копии шаблона с арабской локалью.
-2. Направление текста задай в `TEXT_DIRECTION` ([src/shared/config/locales.ts](../src/shared/config/locales.ts)). Это `Record<Locale, …>`, так что `typecheck` не пропустит локаль без записи. С новым кодом в `routing.locales` он падает на `TEXT_DIRECTION` и `OG_LOCALE`. Тест `<html lang dir>` берёт ожидаемое значение оттуда же.
+2. Направление текста задай в `TEXT_DIRECTION` ([src/shared/config/locales.ts](../src/shared/config/locales.ts)). Это `Record<Locale, …>`, так что `typecheck` не пропустит локаль без записи. С новым кодом в `routing.locales` он падает на `TEXT_DIRECTION` и `OG_LOCALE`. Тест `<html lang dir>` берёт ожидаемое значение из `Intl.Locale`, поэтому неверная запись его уронит.
 3. Добавь ожидаемые строки там, где тест завязан на конкретную локаль: локализованные пути, 404, plural-демо.
 
 Остальные шаги добавления локали — в [AGENTS.md](../AGENTS.md) и [15-production-checklist.md](./15-production-checklist.md).

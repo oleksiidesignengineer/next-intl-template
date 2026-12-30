@@ -140,7 +140,7 @@ export default getRequestConfig(async ({ locale }) => {
 
 - `MISSING_MESSAGE` после fallback на `en.json` означает, что ключа нет и в исходном словаре. Это баг, а не непереведённая строка, поэтому он логируется как ошибка в любом окружении. Остальные коды (ошибка форматирования, неверные ICU-аргументы) — тоже баги. Обе ветки нужно подключить к трекеру. Страницы статические, поэтому серверные ошибки появляются в логе **сборки**, а не в логе запросов, и сборку они не роняют.
 - В dev пропущенный ключ виден в UI как `[!about.body]`, в production рендерится `about.body`.
-- **Только Server Components.** Функции не сериализуются, поэтому `NextIntlClientProvider` не передаёт их на клиент. В Client Component пропущенный ключ отработает по дефолту: `console.error` и `namespace.key`, без маркера `[!…]`. Чтобы маркер работал и на клиенте, нужен отдельный клиентский провайдер с этими функциями (документация next-intl: [How can I provide non-serializable props like `onError` to `NextIntlClientProvider`?](https://next-intl.dev/docs/usage/configuration#nextintlclientprovider-non-serializable-props)). В шаблоне его нет: e2e-фикстура валит тест на любой `console.error`, и клиентский `MISSING_MESSAGE` ловится там ([14-testing.md](./14-testing.md)).
+- **Только Server Components.** Функции не сериализуются, поэтому `NextIntlClientProvider` не передаёт их на клиент. В Client Component пропущенный ключ отработает по дефолту: `console.error` и `namespace.key`, без маркера `[!…]`. Чтобы маркер работал и на клиенте, нужен отдельный клиентский провайдер с этими функциями (документация next-intl: [How can I provide non-serializable props like `onError` to `NextIntlClientProvider`?](https://next-intl.dev/docs/usage/configuration#nextintlclientprovider-non-serializable-props)). К примеру оттуда добавь `locale={useLocale()}`: без него сборка падает ([03-translations.md](./03-translations.md#ошибки-и-fallback-на-клиенте)). В шаблоне его нет: e2e-фикстура валит тест на любой `console.error`, и клиентский `MISSING_MESSAGE` ловится там ([14-testing.md](./14-testing.md)).
 
 ## 4. `src/shared/i18n/navigation.ts`
 
@@ -230,7 +230,7 @@ const withNextIntl = createNextIntlPlugin({
 - **`experimental.optimisticRouting: false`** нужен из-за `localePrefix: 'as-needed'` ([06-navigation.md](./06-navigation.md#зачем-optimisticrouting-false)).
 - **`headers()`** ставит минимальные защитные заголовки. CSP среди них нет, рецепты — [ниже](#композиция-csp-с-nonce).
 
-**Грабли: своя функция `webpack`.** `next dev` и `next build` идут через Turbopack. Обычно Next.js валит сборку, если в конфиге есть `webpack`, но нет `turbopack`. С next-intl блок `turbopack` есть всегда, поэтому сборка проходит, а функция `webpack` **молча не вызывается**. Перенеси такие настройки в `turbopack` или собирай с `--webpack`. Во втором случае Tailwind подключай через `@tailwindcss/postcss`: loader из `turbopack.rules` там не работает.
+**Грабли: своя функция `webpack`.** `next dev` и `next build` идут через Turbopack. Обычно Next.js валит сборку, если в конфиге есть `webpack`, но нет `turbopack`. С next-intl блок `turbopack` есть всегда, поэтому сборка проходит, а функция `webpack` **молча не вызывается**. Перенеси такие настройки в `turbopack` или собирай с `--webpack`. Во втором случае Tailwind подключай через `@tailwindcss/postcss`: loader из `turbopack.rules` там не работает. И у 404 из `[...rest]` во вкладке остаётся название сайта вместо заголовка страницы (Next.js 16.5.3).
 
 ## 6. `src/global.d.ts`
 
@@ -255,7 +255,14 @@ declare module 'next-intl' {
 В Next.js 16 `middleware.ts` переименован в `proxy.ts`. Codemod (`npx @next/codemod@latest middleware-to-proxy .`) файл вида `export default createMiddleware(routing)` не трогает («1 unmodified»), переименуй его руками. Импорт остаётся `next-intl/middleware`. Proxy по умолчанию работает на Node.js runtime, а опцию `runtime` в этом файле задать нельзя.
 
 ```ts
-export default createMiddleware(routing)
+const byVisitor = createMiddleware(routing)
+const byUrl = createMiddleware({ ...routing, localeDetection: false })
+
+function handleI18nRouting(request: NextRequest) {
+  return request.headers.get('sec-fetch-dest') === 'empty' ? byUrl(request) : byVisitor(request)
+}
+
+export default handleI18nRouting
 
 export const config = {
   // Run on every page path EXCEPT:
@@ -271,18 +278,20 @@ export const config = {
 
 На каждый подходящий запрос proxy делает три вещи:
 
-1. **Определяет локаль**: префикс в URL, затем cookie `NEXT_LOCALE`, затем `Accept-Language`, затем `defaultLocale`.
+1. **Определяет локаль**: префикс в URL, затем cookie `NEXT_LOCALE`, затем `Accept-Language`, затем `defaultLocale`. Для запросов клиентского роутера cookie и `Accept-Language` не учитываются.
 2. **Отвечает redirect или rewrite.** `/about` переписывается во внутренний `/en/about`. `/en/about` редиректится на `/about`. `/ru/about` редиректится на `/ru/o-nas`, а `/ru/o-nas` переписывается в `/ru/about`. В рендер передаётся заголовок запроса с локалью.
 3. **Синхронизирует cookie** ([13-locale-persistence.md](./13-locale-persistence.md#кто-и-когда-ставит-cookie)). Заголовок `Link` с hreflang не ставит, потому что `alternateLinks: false`.
+
+**Зачем две копии middleware.** Язык посетителя решает, что показать при загрузке страницы. Префетчи и переходы роутера (`Sec-Fetch-Dest: empty`) остаются на языке своего URL. С одной копией ответ на префетч `/blog` зависел бы от cookie. Если посетитель переключил язык в соседней вкладке, пока первая ещё загружала ссылки, роутер получал редирект на `/ru/blog`, не мог сопоставить его с маршрутом и повторял префетчи без конца. В Chromium при задержке сети 150 мс так вышло в 6 прогонах из 6, около 13 запросов в секунду. При `localePrefix: 'never'` вторая копия не нужна и вредна ([08-pathnames.md](./08-pathnames.md#never)).
 
 ### Matcher: что важно знать
 
 - `matcher` должен быть константой: Next.js разбирает его статически при сборке, переменные игнорируются.
-- **Пути с точкой proxy не видит.** `/blog/v1.2` для основной локали не будет переписан и уйдёт в `[locale]=blog` → корневая английская 404. Если такие slug-и возможны, добавь отдельную запись в matcher. В документации next-intl есть пример для `/users/jane.doe`: `'/([\\w-]+)?/users/(.+)'`.
+- **Пути с точкой proxy не видит.** `/blog/v1.2` для основной локали не будет переписан и уйдёт в `[locale]=blog` → корневая английская 404. Если такие slug-и возможны, добавь отдельную запись в matcher. Для блога хватит `matcher: ['…текущая строка…', '/blog/:slug']`. Шаблон из документации next-intl, `'/([\\w-]+)?/users/(.+)'`, для блога не бери: `'/([\\w-]+)?/blog/(.+)'` захватит и `/en/blog/rss.xml`. Лента переедет на адрес без префикса, а русский браузер получит вместо английской русскую.
 - **`api(?:/|$)`, а не `api`, как в официальном matcher next-intl.** Голый `api` отрезает любой путь, который начинается с этих букв: `/apiary` и `/api-docs` прошли бы мимо proxy и получили корневую английскую 404. С привязкой к сегменту они идут через proxy (`x-middleware-rewrite: /en/apiary`), а `/api` и `/api/foo` по-прежнему нет. Если переносишь matcher из документации next-intl или из старого проекта, исправь это место.
 - **OG-картинки исключены по целому сегменту** `(?:.*/)?opengraph-image(?:/|$)` на любой глубине. Иначе `as-needed` редиректил бы `/en/opengraph-image` на путь без префикса ([07-metadata-seo.md](./07-metadata-seo.md)). Привязка к сегменту нужна, чтобы исключение не задело страницы вроде `/blog/designing-opengraph-images`. RSS тоже живёт мимо proxy, из-за точки в `rss.xml`, поэтому его адрес всегда с префиксом: `/en/blog/rss.xml`.
 - Нелокализованный раздел (админка, вебхуки, docs) добавь в исключения. Иначе proxy перепишет `/admin` в `/en/admin`, и запрос упадёт в `[locale]/[...rest]` → 404.
-- Matcher закреплён unit-тестом [tests/unit/proxy-matcher.test.ts](../tests/unit/proxy-matcher.test.ts). Тест читает литерал из `src/proxy.ts` и проверяет его через `unstable_doesMiddlewareMatch` из `next/experimental/testing/server`: какие пути идут через proxy, а какие нет. Меняешь matcher — дополни списки путей в тесте. Запуск: `npm run test:unit` (`node:test` через `tsx`, без сборки).
+- Matcher закреплён unit-тестом [tests/unit/proxy-matcher.test.ts](../tests/unit/proxy-matcher.test.ts). Тест читает строку или массив строк из `src/proxy.ts` и проверяет их через `unstable_doesMiddlewareMatch` из `next/experimental/testing/server`: какие пути идут через proxy, а какие нет. Меняешь matcher — дополни списки путей в тесте. Запуск: `npm run test:unit` (`node:test` через `tsx`, без сборки).
 
 ### Композиция: auth-проверка в proxy
 
@@ -296,7 +305,7 @@ import createMiddleware from 'next-intl/middleware'
 
 import { routing } from './shared/i18n/routing'
 
-const handleI18nRouting = createMiddleware(routing)
+// byVisitor, byUrl and handleI18nRouting() stay as they are in the template.
 
 // Canonical paths: no locale prefix, no localized segments from `pathnames`.
 const PROTECTED_PATHS = ['/account', '/admin']
@@ -431,7 +440,7 @@ import createMiddleware from 'next-intl/middleware'
 
 import { routing } from './shared/i18n/routing'
 
-const handleI18nRouting = createMiddleware(routing)
+// byVisitor, byUrl and handleI18nRouting() stay as they are in the template.
 
 export default function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString('base64')

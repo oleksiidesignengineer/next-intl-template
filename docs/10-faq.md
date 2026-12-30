@@ -127,13 +127,14 @@ Root params читаются только в Server Components и в функц�
 
 ### Как переводить тосты и обработчики вне React
 
-`toast()` вызывается из эффекта или обработчика, но `t` при этом берётся из хука в замыкании компонента. Так работает `ContactForm`:
+`toast()` вызывается из обработчика, а `t` берётся из хука в замыкании компонента. Так работает `ContactForm`, `send` — клиентская обёртка над Server Action:
 
 ```tsx
-  useEffect(() => {
-    if (state.status === 'success') toast.success(t('successToast'))
-  }, [state, t])
+      const next = await action(previous, formData)
+      if (next.status === 'success') toast.success(t('successToast'))
 ```
+
+В `useEffect` такой toast не ставь: с Cache Components эффекты страницы запускаются снова, когда посетитель на неё возвращается ([12-server-actions.md](./12-server-actions.md#клиент-useactionstate-и-toast)).
 
 Для ошибок от сервера удобнее, чтобы Server Action сразу вернул переведённую строку: `submitContact` переводит ошибки валидации через `getTranslations({ locale, namespace: 'contact.errors' })`, поэтому namespace `contact` на клиент не уходит. Глобальный обработчик (axios interceptor, WebSocket) оформи как клиентский компонент под провайдером: он вызывает `useTranslations` и подписывается на события в `useEffect` с `[t]` в зависимостях. Его namespace тоже нужно передать на клиент. При строгой типизации ключей `t(code)` с произвольной строкой не скомпилируется: сначала сузь `code` до известного union.
 
@@ -373,7 +374,16 @@ async function getCachedMessages(locale: Locale) {
 1. **[`routing.ts`](../src/shared/i18n/routing.ts).** Добавь код в `locales`. Для каждого маршрута из `pathnames` нужна запись для новой локали. Тип там `Partial`, поэтому tsc об этом не напомнит, а без записи локаль получит внутренний путь `/de/about`.
 2. **`messages/<code>.json`.** `npm run check:translations` сверит ключи, ICU-аргументы и теги, а также plural-категории CLDR именно этой локали. В рантайме недостающие ключи подставятся из `en`, но CI на расхождении упадёт. Исключение — вариант исходного языка (`en-GB` рядом с `en`): в его файле хватит отличий.
 3. **`npm run typecheck`** потребует направление текста в [`TEXT_DIRECTION`](../src/shared/config/locales.ts) и код в [`OG_LOCALE`](../src/shared/seo/og-locale.ts): это `Record<Locale, …>`. Переводы постов не обязательны, пост без перевода покажется на языке оригинала.
-4. **Шрифты.** `Geist({ subsets: ['latin', 'cyrillic'] })` в `[locale]/layout.tsx`: добавь нужный subset (например, `latin-ext` для польского или чешского). Греческого, арабицы, иврита и CJK в Geist нет, для них нужен второй шрифт.
+4. **Шрифты.** `Geist({ subsets: ['latin', 'cyrillic'] })` в `[locale]/layout.tsx`: добавь нужный subset (например, `latin-ext` для польского или чешского). Греческого, арабицы, иврита и CJK в Geist нет, для них нужен второй шрифт. Подключи его с `preload: false` (`subsets` тогда не нужны) и поставь первым для своей локали в `globals.css`:
+
+   ```css
+   /* example */
+   :root:lang(ar) {
+     --font-geist-sans: var(--font-noto-arabic);
+   }
+   ```
+
+   Дописать его в `font-family` после Geist недостаточно. next/font ставит за Geist запасной `Geist Fallback`, это `local("Arial")`, а в Arial есть арабица, иврит и греческий: до второго шрифта очередь не дойдёт. Проверь в DevTools: Computed → Rendered Fonts.
 5. **Шрифт OG-картинки.** Нехватку букв сборка ловит не всегда. Google Fonts отвечает `400`, только если в шрифте нет ни одного символа текста. Есть хотя бы пробел или латинское название — файл придёт, а недостающие буквы `next/og` молча возьмёт из другого шрифта обычным начертанием (арабский текст вместо этого роняет сборку, см. ниже). Поэтому в `opengraph-image.tsx` передай шрифт нужной письменности и посмотри на картинку глазами.
 
 Ничего не нужно делать с `Locale` в `global.d.ts`, `LOCALE_NATIVE_NAMES`, `generateStaticParams`, hreflang, sitemap и `LOCALES` в [`tests/e2e/fixtures.ts`](../tests/e2e/fixtures.ts): всё это выводится из `routing.locales`. Название языка из `Intl.DisplayNames` проверь глазами.
@@ -385,7 +395,7 @@ async function getCachedMessages(locale: Locale) {
 1. Указать `'rtl'` для новой локали в `TEXT_DIRECTION`.
 2. Вёрстка. В Tailwind v4 всё нужное встроено, плагин `tailwindcss-rtl` не нужен. Логические утилиты (`ms-4`, `me-2`, `ps-*`, `pe-*`, `start-*`, `end-*`, `border-s`, `rounded-s`, `text-start`) сами отражаются по `dir`, а варианты `rtl:`/`ltr:` — для исключений. Замени физические `ml-*`/`pr-*`/`left-*` на логические.
 3. Иконки направления (стрелки «назад/вперёд») отрази по горизонтали через `rtl:-scale-x-100`, как стрелку «←» в [`blog/[slug]/page.tsx`](../src/app/[locale]/blog/[slug]/page.tsx). `rtl:rotate-180` переворачивает и по вертикали, поэтому несимметричную иконку он исказит.
-4. Шрифт с нужной письменностью. У `next/font/google` есть, например, `Noto_Sans_Arabic` (subset `arabic`) и `Noto_Sans_Hebrew` (subset `hebrew`). Добавь его переменную в `font-family` у `body` и в `--font-sans` в `globals.css`.
+4. Шрифт с нужной письменностью. У `next/font/google` есть, например, `Noto_Sans_Arabic` и `Noto_Sans_Hebrew`. Как его подключить, показано [выше](#как-добавить-новую-локаль).
 5. Сторонние виджеты с физической позицией. Sonner берёт направление текста из `<html dir>` сам, но `position="top-right"` — это буквально справа, и в RTL toast закрыл бы начало навигации. Поэтому layout ставит `top-left` для RTL-локалей.
 6. Блоки на другом языке — письма, посты без перевода — получают собственные `lang` и `dir`, как в [`blog/[slug]/page.tsx`](../src/app/[locale]/blog/[slug]/page.tsx).
 
@@ -472,7 +482,7 @@ export function pseudoizeMessages<T>(value: T): T {
     messages: process.env.PSEUDO_L10N === '1' ? pseudoizeMessages(messages) : messages,
 ```
 
-Рецепт проверен на всех 231 сообщении шаблона (77 ключей × en/ru/uk), из них 33 — с аргументами или тегами: после снятия `⟦⟧` и акцентов вывод совпадает с оригиналом, ошибок форматирования нет. В production-сборке с ним проходят клиентские островки, `plural` с `=0`, rich text и ошибки Server Action, а в консоли пусто.
+Рецепт проверен на всех 234 сообщениях шаблона (78 ключей × en/ru/uk), из них 33 — с аргументами или тегами: после снятия `⟦⟧` и акцентов вывод совпадает с оригиналом, ошибок форматирования нет. В production-сборке с ним проходят клиентские островки, `plural` с `=0`, rich text и ошибки Server Action, а в консоли пусто.
 
 - **Где переменная читается.** Статические страницы читают `PSEUDO_L10N` при сборке, Server Actions — в рантайме. Для production задай её и на `build`, и на `start`. В dev хватит `PSEUDO_L10N=1 npm run dev`.
 - **Какую локаль смотреть.** Кириллица почти не меняется, остаются только скобки. Смотри default-локаль (`/`).

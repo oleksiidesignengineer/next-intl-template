@@ -28,12 +28,13 @@
 |---|---|---|
 | `dateTime(date, 'short')`, ru | 15 мар. 2026 г. | WebKit: «15 марта 2026 г.» |
 | `dateTime(date, { day, month: 'short', hour, minute })`, en и ru | Mar 15, 8:30 PM; 15 мар., 20:30 | WebKit: «Mar 15 at 8:30 PM»; «15 марта, 20:30» |
+| `dateTime(date, { hour: 'numeric', minute: '2-digit' })` до 10:00, ru и uk | 8:05 | Firefox: «08:05» |
 | `dateTimeRange(…, 'short')`, en и ru | Mar 15 – 22, 2026 (U+2009 вокруг тире); 15—22 мар. 2026 г. | Chromium, Firefox и WebKit |
 | `number(99.95, { style: 'currency', currency: 'UAH' })`, ru и uk | 99,95 ₴ | Chromium: «99,95 грн.» в ru, «99,95 грн» в uk |
 | `displayName('uk', { type: 'language' })`, ru и uk | украинский; українська | WebKit: с заглавной буквы |
 | `displayName('US', { type: 'region' })`, ru | Соединенные Штаты | WebKit: «Соединенные Штаты Америки» |
 
-Форматы `long` и `withTime`, время без даты, EUR, USD, проценты, компактные числа, списки и `relativeTime` совпали в трёх движках и трёх локалях. Но список держится на версиях ICU, а не на стандарте. Поэтому даты, цены и названия форматируй в Server Component и передавай островку готовой строкой. Так `LangSwitcher` получает названия языков ([06-navigation.md](./06-navigation.md)).
+Форматы `long` и `withTime`, `timeStyle: 'short'`, EUR, USD, проценты, компактные числа, списки и `relativeTime` совпали в трёх движках и трёх локалях. Но список держится на версиях ICU, а не на стандарте. Поэтому даты, цены и названия форматируй в Server Component и передавай островку готовой строкой. Так `LangSwitcher` получает названия языков ([06-navigation.md](./06-navigation.md)).
 
 Из демо-страницы:
 
@@ -87,14 +88,9 @@ export const formats = {
   dateTime: {
     short: { day: 'numeric', month: 'short', year: 'numeric' },
     long: { day: 'numeric', month: 'long', year: 'numeric' },
-    withTime: {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      // 'numeric', not '2-digit': "8:30 PM" in en, "20:30" in ru/uk.
-      hour: 'numeric',
-      minute: '2-digit',
-    },
+    // The styles of the locale: "8:05 PM" in en, "08:05" in ru/uk. With hour:
+    // 'numeric' Node writes "8:05" there and Firefox "08:05": a hydration error.
+    withTime: { dateStyle: 'long', timeStyle: 'short' },
   },
   number: {
     currency: { style: 'currency', currency: 'EUR' },
@@ -161,7 +157,7 @@ format.number(price.amount, 'currency', { currency: price.currency })
 
 На что обратить внимание:
 
-- **`hour: 'numeric'`** в `withTime` даёт в en «8:30 PM». С `hour: '2-digit'` было бы «08:30 PM». В ru и uk в обоих случаях будет 20:30.
+- **`timeStyle: 'short'`** в `withTime` берёт запись времени из CLDR: «8:30 PM» в en, «20:30» и «08:05» в ru и uk. С `hour: 'numeric'` утреннее время в ru и uk теряет ноль («8:05»), а Firefox его оставляет, и островок с таким форматом ломает гидрацию. `dateStyle` и `timeStyle` нельзя смешивать с полями вроде `hour` или `month`, в том числе через `overrides`: `Intl` бросит `TypeError`. `timeZone` дописывать можно.
 - **Пробелы.** Часть пробелов в выводе — не U+0020. Разделитель тысяч в ru и uk, пробел перед «€»/«EUR» и перед «%» в ru — U+00A0 (неразрывный). В `dateTimeRange` Node ставит U+2009 вокруг тире в en. Node 24 вдобавок ставит U+202F перед «г.»/«р.» и перед AM/PM, а Node 26 — обычный пробел. Playwright в `getByText`/`toHaveText` нормализует пробелы, поэтому e2e ищет `'99,95 EUR'` с обычным пробелом и проходит. А вот `===` в unit-тесте или сравнение снапшотов на этом упадёт.
 - **Версия ICU.** Вывод зависит от ICU рантайма. Node 26 (ICU 79) разделяет ru-диапазон длинным тире, «15—22 мар.», Node 24 (ICU 78) — коротким, «15–22 мар.». Держи одну мажорную версию Node локально, в CI и в проде. После обновления тесты с точными строками могут покраснеть.
 

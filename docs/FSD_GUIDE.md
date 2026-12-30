@@ -122,28 +122,21 @@ all. A minimal example:
 {
   rules: {
     'no-restricted-imports': ['error', {
-      patterns: [
-        { group: ['@/entities/*/api/*', '@/entities/*/ui/*',
-                  '@/entities/*/lib/*', '@/entities/*/model/*'],
-          message: 'Import from the entity slice root (@/entities/<x>).' },
-        { group: ['@/features/*/ui/*', '@/features/*/api/*',
-                  '@/features/*/hooks/*', '@/features/*/model/*'],
-          message: 'Import from the feature slice root (@/features/<x>).' },
-        { group: ['@/widgets/*/ui/*', '@/widgets/*/components/*',
-                  '@/widgets/*/hooks/*', '@/widgets/*/model/*'],
-          message: 'Import from the widget slice root (@/widgets/<x>).' },
-      ],
+      patterns: ['entities', 'features', 'widgets'].map((layer) => ({
+        // Everything below the slice folder, whatever the segment is called.
+        group: [`@/${layer}/*/*`],
+        message: `Import from the slice root (@/${layer}/<x>).`,
+      })),
     }],
   },
 }
 ```
 
-This template ships the same three patterns in `eslint.config.mjs`
+This template ships the same patterns in `eslint.config.mjs`
 (`fsdPatterns`). Its rule also has `paths`: they ban `next/link` and
 `useRouter` / `usePathname` / `redirect` / `permanentRedirect` from
 `next/navigation` in favour of the locale-aware `@/shared/ui/Link` and
-`@/shared/i18n/navigation`. The root 404 (`app/not-found.tsx`), rendered
-without a locale, gets an override with the patterns only.
+`@/shared/i18n/navigation`.
 
 The rule matches import strings, nothing more. A deep `@/...` path is
 an error even from inside the same slice (use relative imports there).

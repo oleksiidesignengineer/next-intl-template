@@ -13,7 +13,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Шаблон — эталон локализации для Next.js 16.5 + next-intl 4.17, на дефолтах `create-next-app` (Cache Components, Partial Prefetching, ESLint 10, Tailwind через Turbopack). Ключевое поведение закреплено тестами (`tests/unit`, `tests/e2e`). Обоснования и замеры — в `docs/`.
 
 ## Файловые конвенции
-- `src/proxy.ts` (не `middleware.ts` — Next.js 16 переименовал), импорт остаётся `next-intl/middleware`. Matcher пропускает сегмент `api` (но не `/apiary`), всё, что начинается с `/_next` и `/_vercel`, сегмент `opengraph-image` на любой глубине и любой путь с точкой (не только `/favicon.ico`, но и `/blog/v1.2`); исключённые пути идут мимо ВСЕЙ логики proxy (учитывай при композиции с auth/CSP). Закреплено в `tests/unit/proxy-matcher.test.ts`.
+- `src/proxy.ts` (не `middleware.ts` — Next.js 16 переименовал), импорт остаётся `next-intl/middleware`. Matcher пропускает сегмент `api` (но не `/apiary`), всё, что начинается с `/_next` и `/_vercel`, сегмент `opengraph-image` на любой глубине и любой путь с точкой (не только `/favicon.ico`, но и `/blog/v1.2`); исключённые пути идут мимо ВСЕЙ логики proxy (учитывай при композиции с auth/CSP). Закреплено в `tests/unit/proxy-matcher.test.ts`. Middleware две: загрузка страницы следует за языком посетителя, запросы клиентского роутера (`Sec-Fetch-Dest: empty`) остаются на языке URL. С одной роутер бесконечно повторял префетчи, если cookie сменилась в соседней вкладке. Для `localePrefix: 'never'` верни `export default createMiddleware(routing)`.
 - **Нет `src/app/layout.tsx`.** Корневой layout — `src/app/[locale]/layout.tsx`: только так `[locale]` становится root param и работает `next/root-params`. Не добавляй pass-through layout обратно.
 - `src/shared/i18n/` — ядро: `routing.ts`, `request.ts`, `load-messages.ts` (словари с fallback на `en` по каждому ключу) и `formats.ts` (именованные форматы, `TIME_ZONE`) — оба работают и вне Next.js, `navigation.ts` (+ `localizePath`), `ClientMessages.tsx`, `messages/{en,ru,uk}.json`. `en.json` — source of truth; `en.d.json.ts` рядом генерируется (`createMessagesDeclaration`) и в git не хранится.
 - `src/shared/seo/` — `buildPageMetadata`, alternates/hreflang, пути OG-картинки (`ogImagePath`) и RSS (`blogFeedPath`), `OG_LOCALE`. `src/shared/config/site.ts` — `SITE_URL` (env).
@@ -22,6 +22,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ## Cache Components (`docs/02-app-router.md`)
 - Экспорты `dynamicParams`, `dynamic`, `revalidate`, `runtime` не поддерживаются. Данные кешируй через `'use cache'`.
 - `new Date()` при пререндере роняет сборку, поэтому в `request.ts` нет `now`. На сервере передавай в `relativeTime` опорную дату, живое время — `useNow()` в клиентском островке под `<Suspense>`, первой строкой `use(browser())` (образец — `demo/formats/_components/LiveRelativeTime.tsx`).
+- Next.js прячет страницу, с которой ушли, а при возвращении запускает её эффекты снова. Разовые действия (toast) не ставь в `useEffect`: в `ContactForm` toast показывает `send`.
 - `cookies()` и `headers()` держи под `<Suspense>`: иначе страница без `instant = false` не соберётся. Клиентские хуки, читающие URL (`usePathname`, `useParams`), — тоже: иначе не соберётся маршрут без `generateStaticParams`.
 - `unstable_cache` с переводами не используй: локали в его ключе нет, и все языки получат первый закешированный. `'use cache'` локаль учитывает.
 - Страница с параметром (`blog/[slug]`): `ensureStatic = 'navigation'` даёт честный 404 на неизвестный slug (без него первый ответ — 200). `instant = false` вместо `<Suspense>` вокруг статьи: длинный текст React уносит в скрытый `<div>`, без JS его не видно. Ссылкам на такие страницы ставь `prefetch`.
@@ -29,7 +30,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## 404
 - `[locale]/not-found.tsx` (Server Component, локализованный) показывают `[locale]/[...rest]/page.tsx` (`/ru/foo`, а также `/xx/about` — proxy считает `xx` путём) и страницы, вызвавшие `notFound()`. Заголовок вкладки берётся из `generateMetadata` той страницы, которая вызвала `notFound()`.
-- `src/app/not-found.tsx` (английский, свои `<html lang="en">`/`<body>`) — для путей мимо proxy, где локали нет: `/api/foo`, `/unknown.txt`.
+- `src/app/not-found.tsx` (английский, свои `<html lang="en">`/`<body>`) — для путей мимо proxy, где локали нет: `/api/foo`, `/unknown.txt`. Ссылка на главную — обычный `<a>`: клиентский переход оставил бы сайт без `<html lang>`.
 - С сервера 404 приходит пустой оболочкой `<html id="__next_error__">`, страницу рисует браузер (для `[...rest]` содержимое приходит вторым запросом). Статус и `noindex` видны в `curl`, содержимое проверяй в браузере (`docs/09-error-pages.md`).
 
 ## Локаль на сервере — `next/root-params`
@@ -38,7 +39,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - Server Components, включая `generateMetadata`: `getLocale()`, `getTranslations('ns')` — без явного `locale`.
 - Где root params недоступны — передавай локаль явно: `getTranslations({ locale, namespace })`. Это Server Actions, Route Handlers (образец — `blog/rss.xml/route.ts`), metadata-роуты картинок (`opengraph-image`, `generateImageMetadata`) и `generateStaticParams` самого `[locale]/layout.tsx`. Route Handler под `[locale]` объявляет свой `generateStaticParams`, иначе рендерится на каждый запрос.
 - Письма, cron, очереди: `createTranslator({ locale, messages: await loadMessages(locale), namespace, formats, timeZone: TIME_ZONE })` — из `request.ts` он ничего не берёт. Образец `src/features/contact/api/confirmation-email.ts`.
-- Server Action: привязывай локаль в Server Component — `<ContactForm action={submitContact.bind(null, locale)} />`, в action проверяй `hasLocale`: bound-аргументы приходят от клиента. `.bind` в том же Client Component, где вызван `useActionState`, вешает сервер одной отправкой формы без JS (`docs/12-server-actions.md`).
+- Server Action: привязывай локаль в Server Component — `<ContactForm action={submitContact.bind(null, locale)} />`, в action проверяй `hasLocale`: bound-аргументы приходят от клиента. `.bind` в том же Client Component, где вызван `useActionState`, вешает сервер одной отправкой формы без JS (`docs/12-server-actions.md`). В браузере форма вызывает action через `send` с `try/catch`: иначе обрыв сети или новый деплой заменяет страницу на `error.tsx`, и введённый текст пропадает.
 
 ## Типы
 - Layout: `LayoutProps<'/[locale]'>`; страницам params обычно не нужны, а если нужны — `PageProps<'/[locale]/blog/[slug]'>`; Route Handler — `RouteContext<'/[locale]/…'>` (глобальные хелперы из `next typegen`).
@@ -56,14 +57,14 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ## Навигация
 - `<Link>` — из `@/shared/ui/Link` (default export): обёртка с `href: string`, чтобы не перечислять все маршруты в `pathnames`. Query и hash во внутренних путях поддерживаются (`/about?ref=terms` → `/ru/o-nas?ref=terms`); якоря, внешние URL и `mailto:` проходят как есть (`src/shared/lib/href.ts`, `tests/unit/href.test.ts`).
 - `pathnames` держим минимальным: только маршруты с РАЗНЫМИ URL по локалям.
-- `useRouter`, `usePathname`, `redirect`, `getPathname`, `localizePath` — из `@/shared/i18n/navigation`. ESLint запрещает `next/link`, а из `next/navigation` — `useRouter`, `usePathname`, `redirect`, `permanentRedirect` (исключение — корневая `not-found.tsx`).
+- `useRouter`, `usePathname`, `redirect`, `getPathname`, `localizePath` — из `@/shared/i18n/navigation`. ESLint запрещает `next/link`, а из `next/navigation` — `useRouter`, `usePathname`, `redirect`, `permanentRedirect`.
 - Slug из `params` приходит percent-encoded: сначала `decodeURIComponent` в `try/catch` (`getSlug` в `blog/[slug]/page.tsx`; без него `/blog/100%25` отвечает 500), в `href` и `redirect` — `encodeURIComponent`. Сырая кириллица в `redirect` — ответ 500.
-- `LangSwitcher`: `router.replace({ pathname, params, query }, { locale })` с `useParams` из `next/navigation`. Query читается из `window.location` в момент смены — не через `useSearchParams` (это выбросило бы переключатель из статического HTML). `#hash` при смене языка не сохраняется (обход — в `docs/06-navigation.md`).
+- `LangSwitcher`: `router.replace({ pathname, params, query }, { locale })` с `useParams` из `next/navigation`. Query читается из `window.location` в момент смены — не через `useSearchParams` (это выбросило бы переключатель из статического HTML). `#hash` при смене языка не сохраняется (обход — в `docs/06-navigation.md`). `useEffect` и `autoComplete="off"` на `<select>` не убирай: без них теряется язык, выбранный до гидрации, а Firefox после перезагрузки показывает прежний.
 - `localeDetection` включён: ЛЮБОЙ URL без префикса (не только `/`) редиректит по cookie `NEXT_LOCALE`, затем по `Accept-Language` (`/about` у русского браузера → 307 `/ru/o-nas`). В тестах и `curl` задавай `Accept-Language` явно. Ответ на такой URL зависит от заголовков, которых нет в `Vary`, — про CDN см. `docs/15-production-checklist.md`.
 - Cookie `NEXT_LOCALE` — сессионная (дефолт next-intl). При смене языка через next-intl `Link`/`useRouter` её ставит клиент. Proxy ставит её только на document-запросах и только если локаль страницы отличается от cookie или (без cookie) от `Accept-Language`.
 
 ## SEO и контент по локалям
-- `generateMetadata` каждой страницы (кроме `[...rest]`) → `buildPageMetadata({ href, title, description, absoluteTitle?, noindex?, contentLocale? })`: canonical, hreflang (+ `x-default`), OpenGraph/Twitter, og:image своей локали.
+- `generateMetadata` каждой страницы (кроме `[...rest]`) → `buildPageMetadata({ href, title, description, noindex?, contentLocale? })`: canonical, hreflang (+ `x-default`), OpenGraph/Twitter, og:image своей локали.
 - `href` — строка или карта `{ en: '/blog/hello-world', ru: … }`, если slug свой у каждого языка или страница есть не во всех локалях. Непереведённый пост показывается на языке оригинала: `contentLocale` ведёт canonical на оригинал, `lang`/`dir` стоят на тексте, в списке, sitemap и hreflang его нет.
 - `generateStaticParams` поста отдаёт slug ВСЕХ языков: proxy и переключатель приводят на чужой slug, страница редиректит его на свой (`docs/11-dynamic-routes.md`).
 - Абсолютные URL — от `SITE_URL` (`absoluteUrl`), hreflang в sitemap и в `<head>` — из одного `buildLanguageUrls`. Link-заголовок proxy выключен (`alternateLinks: false`).
@@ -75,8 +76,14 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 1. `src/shared/i18n/routing.ts`: код в `locales` (+ `pathnames`, если URL локализованы).
 2. `src/shared/i18n/messages/<code>.json` зеркально к `en.json`. `check:translations` проверит ключи, ICU и plural-категории CLDR этой локали. Региональный вариант языка по умолчанию (`en-GB`) хранит только отличия.
 3. `OG_LOCALE` в `src/shared/seo/og-locale.ts` и `TEXT_DIRECTION` в `src/shared/config/locales.ts` (`'rtl'` для арабского, иврита, фарси) — TypeScript потребует обе записи. Переводы постов в `src/entities/post/api/posts.ts` необязательны.
-4. Шрифт: Geist покрывает латиницу, кириллицу и вьетнамский — для них хватит subset в `Geist({ subsets })` в `[locale]/layout.tsx`. Для других письменностей (арабская, иврит, греческая, CJK) подключи второй `next/font` (например, Noto Sans Arabic) и добавь его переменную в `src/shared/styles/globals.css`: в `font-family` у `body` (основной текст берёт шрифт оттуда) и в `--font-sans`. В `opengraph-image.tsx` передай в `fonts` шрифт этой письменности; для RTL-локали возьми готовый PNG: `next/og` не поддерживает bidi, порядок слов выходит неверным (`docs/07-metadata-seo.md`).
+4. Шрифт: Geist покрывает латиницу, кириллицу и вьетнамский — для них хватит subset в `Geist({ subsets })` в `[locale]/layout.tsx`. Для других письменностей (арабская, иврит, греческая, CJK) подключи второй `next/font` (например, Noto Sans Arabic) с `preload: false` и поставь его первым для своей локали в `src/shared/styles/globals.css`: `:root:lang(ar) { --font-geist-sans: var(--font-noto-arabic); }`. Дописать его после Geist недостаточно: раньше сработает запасной Arial, в нём есть арабица, иврит и греческий (`docs/10-faq.md`). В `opengraph-image.tsx` передай в `fonts` шрифт этой письменности; для RTL-локали возьми готовый PNG: `next/og` не поддерживает bidi, порядок слов выходит неверным (`docs/07-metadata-seo.md`).
 5. `LOCALE_NATIVE_NAMES` вычислится через `Intl.DisplayNames` — проверь, как выглядит название. Обход страниц, проверка `<html lang dir>` и ширины 360 px в e2e подхватят локаль сами (`LOCALES = routing.locales`).
+
+## Удаление локали и другая `defaultLocale`
+- Убери код из `locales` и `pathnames`, удали `messages/<code>.json`, записи в `OG_LOCALE` и `TEXT_DIRECTION`, переводы в `posts.ts` (их покажет `npm run typecheck`). В тестах поправь тексты этой локали.
+- Старые адреса станут 404. Добавь в `redirects` из `next.config.ts` правила `/uk` → `/`, `/uk/pro-nas` → `/about`, `/uk/:path*` → `/:path*`. Правило для `/uk` нужно отдельно: `/:path*` с пустым путём даёт пустой `Location`.
+- Удаляешь `en`: `createMessagesDeclaration` в `next.config.ts` и импорты в `src/global.d.ts` и `tests/e2e/i18n.spec.ts` переведи на словарь новой `defaultLocale`.
+- Другая `defaultLocale`: исходным для `check:translations` и fallback становится её словарь, `x-default` и URL без префикса переходят к ней, старый английский `/about` отвечает 307. Корневая 404 и `global-error.tsx` написаны по-английски — переведи их.
 
 <!-- BEGIN:nextjs-agent-upgrade -->
 

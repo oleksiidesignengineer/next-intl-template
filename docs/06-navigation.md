@@ -195,13 +195,15 @@ Hash хелпер дописывает сам: `getPathname` берёт из о�
 
 ## LangSwitcher
 
-[src/features/locale-switch/ui/LangSwitcher.tsx](../src/features/locale-switch/ui/LangSwitcher.tsx) — Client Component, который целиком попадает в статический HTML. Основа повторяет рецепт next-intl: `usePathname` + `useParams` + `router.replace(..., { locale })`. К нему добавлены три решения.
+[src/features/locale-switch/ui/LangSwitcher.tsx](../src/features/locale-switch/ui/LangSwitcher.tsx) — Client Component, который целиком попадает в статический HTML. Основа повторяет рецепт next-intl: `usePathname` + `useParams` + `router.replace(..., { locale })`. К нему добавлены четыре решения.
 
 ### 1. Query читается в момент переключения, а не через `useSearchParams`
 
 ```tsx
       onChange={(event) => {
         const next = event.target.value as Locale
+        // The event repeated above can be followed by the original one.
+        if (next === current) return
         // Read the query at the moment of switching instead of via
         // useSearchParams(): that hook would opt the switcher out of static
         // rendering (it'd render only on the client, inside a Suspense boundary).
@@ -247,6 +249,15 @@ Hash хелпер дописывает сам: `getPathname` берёт из о�
 
 `usePathname` отдаёт внутренний путь (`/about`), и next-intl заново собирает URL для новой локали (`/uk/pro-nas`). `params` из `useParams` нужны маршрутам с динамическими сегментами из `pathnames`: для них `usePathname` возвращает шаблон (`/news/[slug]`), и без значений URL не собрать. Маршрутам вне `pathnames` (`/blog/[slug]` в шаблоне) `params` не мешают. `@ts-expect-error` взят из документации next-intl: статически TypeScript не может доказать, что `params` подходят к `pathname`. `useTransition` блокирует `<select>` (`disabled={pending}`), пока идёт переход.
 
+### 4. Выбор до гидрации и после перезагрузки
+
+`<select>` приходит в HTML готовым, и две вещи с ним случаются без React:
+
+- **Язык выбрали, пока скрипты ещё загружаются.** React это событие не повторяет: страница осталась бы на прежнем языке, а переключатель показывал бы новый. На медленной сети это первое, что делает посетитель с чужим языком. Поэтому `useEffect` сравнивает значение `<select>` с локалью страницы и, если они разошлись, отправляет `change` ещё раз.
+- **Firefox при перезагрузке возвращает полям прежний выбор.** После смены языка и F5 переключатель показывал бы старый язык. `autoComplete="off"` это отключает. Без него эффект выше принял бы старое значение за выбор посетителя и сменил бы язык сам.
+
+### Куда ведёт переход
+
 Если slug у языков разный, переключатель приходит на чужой slug (`/ru/blog/hello-world`), и уже страница редиректит на свой (`/ru/blog/привет-мир`). Query при этом теряется. Чем это заменить, написано в [11-dynamic-routes.md](./11-dynamic-routes.md#чужой-slug-редирект-на-свой).
 
 Переход на дефолтную локаль идёт через `/en/...` → 307 → `/about`. Это не баг, а `forcePrefix` из раздела про `useRouter`.
@@ -255,7 +266,9 @@ Hash хелпер дописывает сам: `getPathname` берёт из о�
 - `<select>` есть в серверном HTML;
 - сохраняются локализованный путь и многозначный query (`/about?tag=a&tag=b` → `/ru/o-nas?tag=a&tag=b`), выставляется cookie;
 - переход на дефолтную локаль (`/ru/o-nas` → `/about`) проходит без ошибок в консоли;
-- пост открывается под slug выбранного языка (`/blog/hello-world` → `/uk/blog/pryvit-svit`).
+- пост открывается под slug выбранного языка (`/blog/hello-world` → `/uk/blog/pryvit-svit`);
+- язык, выбранный до гидрации, применяется, а после перезагрузки переключатель показывает язык страницы;
+- смена языка заменяет запись в истории: «Назад» ведёт на предыдущую страницу, а не на прежний язык.
 
 ### Hash при смене языка
 
@@ -282,7 +295,7 @@ const query = hash ? `${search || '?'}${hash}` : search
 - **`usePathname` из `next/navigation`** возвращает `/ru/o-nas`. Если подставить его в переключатель, получится так:
   - смена ru → en: `/en/ru/o-nas` → 307 на `/ru/o-nas`, язык молча не меняется;
   - смена ru → uk: `/uk/ru/o-nas` → 404.
-- **`next/link`** с `href="/about"` на русской странице ведёт на URL дефолтной локали. Дальше proxy выбирает язык по cookie `NEXT_LOCALE`, а если её нет — по `Accept-Language`. Выпало `ru` — будет лишний 307 на `/ru/o-nas`, иначе пользователь увидит английскую страницу.
+- **`next/link`** с `href="/about"` на русской странице ведёт на URL дефолтной локали. По клику откроется английская страница, а после её перезагрузки proxy выберет язык по cookie `NEXT_LOCALE` и вернёт на `/ru/o-nas`.
 - **`useRouter` из `next/navigation`** не пишет cookie. При soft-навигации proxy cookie тоже не обновляет, он делает это только на document-запросах. В итоге cookie остаётся со старым языком, и следующий заход на `/` уведёт на него ([13-locale-persistence.md](./13-locale-persistence.md#кто-и-когда-ставит-cookie)).
 - **`redirect` из `next/navigation`** не добавляет префикс и не применяет маппинг.
 
@@ -308,17 +321,4 @@ const i18nNavigationPaths = [
 
 Пробный файл с `next/link` и семью импортами из `next/navigation` (`useRouter`, `usePathname`, `redirect`, `permanentRedirect`, `useParams`, `notFound`, `useSelectedLayoutSegment`) получает пять ошибок: `next/link` и четыре запрещённых имени.
 
-Исключение — корневая 404 [src/app/not-found.tsx](../src/app/not-found.tsx). Она рендерится для запросов без локали и вне `NextIntlClientProvider`, так что `next/link` там законен. Для неё отдельный блок конфига оставляет только FSD-паттерны:
-
-```js
-  // The root 404 renders without a locale: plain next/link to "/" is right
-  // there (the proxy picks the visitor's locale).
-  {
-    files: ["**/app/not-found.tsx"],
-    rules: {
-      "no-restricted-imports": ["error", { patterns: fsdPatterns }],
-    },
-  },
-```
-
-Глоб `**/app/not-found.tsx` совпадает и в проекте без каталога `src/`, а локализованную `[locale]/not-found.tsx` не задевает.
+`next/form` о локали тоже не знает, а правило его не ловит. Путь собирай сам, в Server Component: `<Form action={localizePath(await getLocale(), '/search')}>`. Форма, у которой `action` — Server Action, в этом не нуждается.

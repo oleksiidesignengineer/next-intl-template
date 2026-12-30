@@ -230,7 +230,7 @@ async function Inner({ params }: { params: Promise<{ id: string }> }) {
 
 ### `unstable_cache` путает языки
 
-`getTranslations('ns')` внутри `unstable_cache` ошибки не даёт, но и в ключ локаль не попадает: перевод, посчитанный первым, получают все языки. В замере `/en`, `/ru` и `/uk` показали «О шаблоне», с Cache Components и без них. Ошибку бросает только прямой вызов `rootParams.locale()`. Переходи на `'use cache'`, а пока `unstable_cache` остаётся, передавай локаль аргументом — аргументы входят в ключ:
+`getTranslations('ns')` внутри `unstable_cache` ошибки не даёт, но и в ключ локаль не попадает: перевод, посчитанный первым, получают все языки. В замере `/en`, `/ru` и `/uk` показали «О шаблоне», с Cache Components и без них. В первой сборке путаницы может не быть: языки считаются параллельно, каждый успевает посчитать свой. Со следующей, когда кеш уже заполнен, он один на всех. Ошибку бросает только прямой вызов `rootParams.locale()`. Переходи на `'use cache'`, а пока `unstable_cache` остаётся, передавай локаль аргументом — аргументы входят в ключ:
 
 ```ts
 // example
@@ -293,7 +293,6 @@ Next.js ждёт готовый статический результат, и 40
   ```tsx
   // example: src/app/global-not-found.tsx, only with dynamicParams = false
   import type { Metadata } from 'next'
-  import Link from 'next/link'
 
   export const metadata: Metadata = { title: 'Page not found' }
 
@@ -303,14 +302,16 @@ Next.js ждёт готовый статический результат, и 40
         <body>
           <h1>404</h1>
           <p>Page not found</p>
-          <Link href="/">Go home</Link>
+          {/* A plain <a> for the same reason as in app/not-found.tsx. */}
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+          <a href="/">Go home</a>
         </body>
       </html>
     )
   }
   ```
 
-  `app/not-found.tsx` остаётся: он обслуживает `/api/foo`. В ESLint добавь `**/app/global-not-found.tsx` к исключению для `next/link`.
+  `app/not-found.tsx` остаётся: он обслуживает `/api/foo`.
 
 **Вернуть `now: new Date()` в `request.ts`.** Сборка это разрешает, но на статической странице это время сборки. Шаблон обходится без него в обоих режимах.
 

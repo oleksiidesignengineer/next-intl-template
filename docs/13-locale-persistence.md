@@ -14,13 +14,14 @@
 
 ## Где cookie влияет на язык, а где нет
 
-Proxy выбирает локаль в таком порядке: префикс в URL → cookie → `Accept-Language` → `defaultLocale`. Cookie и `Accept-Language` участвуют, только пока `localeDetection: true`.
+Proxy выбирает локаль в таком порядке: префикс в URL → cookie → `Accept-Language` → `defaultLocale`. Cookie и `Accept-Language` участвуют, только пока `localeDetection: true`, и только при загрузке страницы. Запросы клиентского роутера (`Sec-Fetch-Dest: empty`) остаются на языке своего URL, причина — в [01-setup.md](./01-setup.md#7-srcproxyts).
 
 | Запрос | Ответ |
 |---|---|
 | `/` + `Accept-Language: ru` | 307 → `/ru` |
 | `/` + `Cookie: NEXT_LOCALE=uk` | 307 → `/uk` |
 | `/about` + `Cookie: NEXT_LOCALE=ru` | 307 → `/ru/o-nas` |
+| `/about` + `Cookie: NEXT_LOCALE=ru`, префетч или клик в роутере | 200, страница на английском |
 | `/ru` + `Cookie: NEXT_LOCALE=uk` (document) | 200, страница на русском, `Set-Cookie: NEXT_LOCALE=ru` |
 | `/en/about` + `Cookie: NEXT_LOCALE=ru` (document) | 307 → `/about`, `Set-Cookie: NEXT_LOCALE=en` |
 
@@ -28,6 +29,7 @@ Proxy выбирает локаль в таком порядке: префикс
 
 - Если в заголовке нет ни одного языка сайта, срабатывает близкий. С локалями `en`, `ru`, `uk` заголовок `be-BY,be;q=0.9` или `kk-KZ` даёт `/ru`, то же для киргизского, узбекского, армянского и азербайджанского. Польский, болгарский и грузинский получают английскую версию.
 - Если язык сайта в списке есть, выигрывает он: `be-BY,be;q=0.9,en-US;q=0.8,en;q=0.7` даёт английскую.
+- Заголовок с `*` или с некорректным тегом (`ru,*;q=0.5`, `ru-RU,en_US;q=0.8`) next-intl отбрасывает целиком: посетитель получает дефолтную локаль и cookie `en`. Если такие клиенты важны, убери лишние элементы в proxy до вызова middleware.
 
 Не подходит такое распределение — выключи `localeDetection` или выбирай локаль сам до вызова middleware.
 
@@ -78,6 +80,8 @@ localeCookie: { maxAge: 60 * 60 * 24 * 365 },
 
 Cookie остаётся со старым языком, и следующий заход на `/` уведёт на него. Поэтому внутренние переходы идут только через API из [06-navigation.md](./06-navigation.md).
 
+**Cookie одна на все вкладки, и «Назад» её не возвращает.** Поэтому на странице без префикса она может называть другой язык: после «Назад» с русской страницы на `/blog`, после смены языка в соседней вкладке, после клика по ссылке, пока смена языка ещё грузится. Ссылки и формы на такой странице остаются английскими, а F5 ведёт на `/ru/…`. С `localePrefix: 'always'` язык задаёт сам URL.
+
 ## После логина: язык из профиля
 
 Типичная задача: в профиле хранится `preferredLocale`, и после входа пользователь должен попасть на свой язык. Пример (в шаблоне такого action нет):
@@ -108,15 +112,15 @@ export async function signIn(formData: FormData) {
 }
 ```
 
-**Зачем cookie руками.** При включённом JS `redirect` из Server Action не порождает document-запрос. Next сам запрашивает целевую страницу на сервере RSC-запросом с заголовками браузера (`Sec-Fetch-Dest: empty`) и отдаёт её в ответе action. Proxy считает такой запрос фоновым и cookie не синхронизирует, а серверный `redirect` next-intl её не трогает. Без `store.set` пользователь со старой cookie `ru`, которому нужен `en`, снова увидит русскую страницу. Проверено настоящим action (сниппет выше) в Chromium, Firefox и WebKit на production-сборке: старт с `/ru/...` с cookie `ru`, цель — `en`.
+**Зачем cookie руками.** При включённом JS `redirect` из Server Action не порождает document-запрос. Next сам запрашивает целевую страницу на сервере RSC-запросом с заголовками браузера (`Sec-Fetch-Dest: empty`) и отдаёт её в ответе action. Proxy считает такой запрос фоновым и cookie не синхронизирует, а серверный `redirect` next-intl её не трогает. Без `store.set` пользователь со старой cookie `ru`, которому нужен `en`, увидит английскую страницу, а после перезагрузки — снова русскую. Проверено настоящим action (сниппет выше) в Chromium, Firefox и WebKit на production-сборке: старт с `/ru/...` с cookie `ru`, цель — `en`.
 
 | Вариант action | JS включён | Без JS |
 |---|---|---|
 | как в примере, со `store.set` | `/`, страница английская, cookie `en` | то же |
-| без `store.set` | адрес `/`, а страница русская (`lang="ru"`); после перезагрузки — `/ru` | `/ru` |
-| без `store.set`, `forcePrefix: true` | адрес `/en`, а страница русская | `/`, английская |
+| без `store.set` | `/`, страница английская, но cookie `ru`: после перезагрузки — `/ru` | `/ru` |
+| без `store.set`, `forcePrefix: true` | страница английская, но в адресе остаётся `/en`, а cookie — `ru` | `/`, английская |
 
-Механика видна по RSC-запросам, которые сервер делает за action: `/` + `Cookie: NEXT_LOCALE=ru` → 307 `/ru`, а `/en` → 307 `/` без `Set-Cookie`. Без JS ответ action — 303, браузер идёт по нему document-запросом, и на `/en` proxy сам переписывает cookie. Поэтому `forcePrefix` выручает только без JS, а с JS — нет. Вариант со `store.set` работает в обоих режимах. С JS Next подставляет cookie, поставленные action, во внутренний запрос к целевой странице (в `next/dist/server/app-render/action-handler.js`: «responseCookies always take precedence»). Без JS браузер сохраняет `Set-Cookie` из 303 до перехода.
+С JS целевую страницу запрашивает сам сервер, и proxy отвечает ему по URL: `/` — по-английски, cookie не меняется. Без JS ответ action — 303, браузер идёт по нему document-запросом: на `/` решает старая cookie, а на `/en` proxy сам её переписывает. Вариант со `store.set` работает в обоих режимах. С JS Next подставляет cookie, поставленные action, во внутренний запрос к целевой странице (в `next/dist/server/app-render/action-handler.js`: «responseCookies always take precedence»). Без JS браузер сохраняет `Set-Cookie` из 303 до перехода.
 
 **Атрибуты должны совпадать с `routing.localeCookie`.**
 - Если разойдутся `path` или `domain`, получатся две разные cookie с одним именем. `cookies().set()` по умолчанию ставит `Path=/` (документация Next: «The only option with a default value is `path`»). При `basePath` передай `path: basePath`, как делает next-intl.
@@ -289,9 +293,10 @@ const suggestions = await Promise.all(
 
 Что получилось в Chromium, Firefox и WebKit с русским браузером: `/about` отвечает 200 без `Set-Cookie`, баннер появляется на русском, кнопка ведёт на `/ru/o-nas`. После ручного возврата на английский и перезагрузки баннера нет, после отказа — тоже.
 
-Пять e2e-тестов шаблона проверяют как раз автоопределение и cookie, их придётся поменять:
+Восемь e2e-тестов шаблона завязаны на автоопределение и cookie, их придётся поменять:
 - `blog.spec.ts` — `an English link opens the Russian version, not a 404`;
+- `forms-errors.spec.ts` — «global-error replaces a broken layout and `retry` restores the page»: ошибку в нём вызывает запись cookie;
 - `i18n.spec.ts` — `keeps the localized pathname, multi-valued query and sets the cookie`;
-- `routing.spec.ts` — «`/` redirects by Accept-Language», «ANY unprefixed URL follows the visitor's language, not only `/`» и «the proxy sets a SESSION cookie, only on document requests».
+- `routing.spec.ts` — «`/` redirects by Accept-Language», «ANY unprefixed URL follows the visitor's language, not only `/`», «the proxy sets a SESSION cookie, only on document requests», «/en/… stores the default locale: the only way to it without JS» и «a locale redirect keeps the query».
 
 Чек-лист перед продакшном — в [15-production-checklist.md](./15-production-checklist.md), тесты — в [14-testing.md](./14-testing.md).

@@ -181,7 +181,25 @@ e2e-тест это фиксирует ([tests/e2e/i18n.spec.ts](../tests/e2e/i1
 
 `next build` при этом завершается успешно, поэтому на сборку как на проверку не рассчитывай.
 
-Нужна та же обработка на клиенте — добавь `'use client'`-провайдер с этими функциями и рендери его внутри серверного `NextIntlClientProvider`. Так делает пример `IntlErrorHandlingProvider` в документации next-intl (configuration → NextIntlClientProvider). Функции придётся вынести в модуль без серверных импортов. В шаблоне такого провайдера нет.
+Нужна та же обработка на клиенте — добавь `'use client'`-провайдер с этими функциями и рендери его внутри серверного `NextIntlClientProvider`. Так делает пример `IntlErrorHandlingProvider` в документации next-intl (configuration → NextIntlClientProvider), но в нём не хватает `locale`. Без него клиентский провайдер бросает исключение, и `next build` падает на всех страницах с пустым сообщением `Error:`. Остальное он наследует сам:
+
+```tsx
+// example: rendered inside <ClientMessages> in [locale]/layout.tsx
+'use client'
+
+import { NextIntlClientProvider, useLocale } from 'next-intl'
+import type { ReactNode } from 'react'
+
+export function IntlErrorHandlingProvider({ children }: { children: ReactNode }) {
+  return (
+    <NextIntlClientProvider locale={useLocale()} onError={(error) => reportToTracker(error)}>
+      {children}
+    </NextIntlClientProvider>
+  )
+}
+```
+
+Проверено в Chromium, Firefox и WebKit: `onError` срабатывает и под вложенным `<ClientMessages>` страницы, а сообщения, форматы и часовой пояс остаются прежними. В шаблоне такого провайдера нет.
 
 Забытый namespace в `ClientMessages` ловит e2e: фикстура валит тест на любой `console.error`, а тест открывает каждый маршрут шаблона в каждой локали ([tests/e2e/i18n.spec.ts](../tests/e2e/i18n.spec.ts)). Статической проверки «какому клиентскому компоненту какой namespace нужен» нет. Документация next-intl признаёт, что выборку сейчас делают по знанию реализации, а автоматический tree-shaking сообщений пока в исследовании.
 
@@ -247,7 +265,7 @@ export async function buildConfirmationEmail(locale: Locale, receivedAt: Date) {
 
 - **`createTranslator` ничего не берёт из `request.ts`.** Без `timeZone` дата форматируется в поясе сервера, без `formats` — встроенными стилями ICU, а не твоими `long` и `short`. На сервере в UTC сообщение `{date, date, long}` для `2026-03-15T22:30Z` даёт 15 марта, а с `timeZone: 'Europe/Kyiv'` — 16 марта. Поэтому `formats` и `TIME_ZONE` лежат отдельно, в [formats.ts](../src/shared/i18n/formats.ts): страницы берут их через `request.ts`, письмо — напрямую. Для дат вне сообщений есть `createFormatter`.
 - **`onError` нужно задать.** По умолчанию пропущенный ключ печатает ошибку, и человек получает письмо с текстом `contactEmail.subject`.
-- **`t.markup` не экранирует значения.** `{name}` со значением `<script>` попадёт в HTML как есть. Экранируй ввод до вызова, как `escapeXml` в [rss.xml/route.ts](../src/app/[locale]/blog/rss.xml/route.ts).
+- **`t.markup` не экранирует значения.** `{name}` со значением `<script>` попадёт в HTML как есть. Экранируй ввод до вызова, как `escapeXml` в [feed.ts](../src/shared/seo/feed.ts).
 - **Ссылки — абсолютные и всегда с префиксом локали**, даже для `en`: `/en` proxy превратит в `/` и запомнит язык, а голый `/` откроется на языке браузера получателя.
 - **`lang` и `dir` у письма свои**: `<html lang dir>` со значением из `TEXT_DIRECTION`.
 - **Запуск.** Импорты в шаблоне без расширений и с алиасом `@/`, поэтому голый `node` файл не загрузит. Нужен `tsx` (так запускаются unit-тесты) или бандлер.

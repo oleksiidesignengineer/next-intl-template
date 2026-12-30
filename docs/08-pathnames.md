@@ -14,7 +14,7 @@
 
 Как маппинг работает в обе стороны:
 
-- **Входящий запрос.** Proxy переписывает `/ru/o-nas` → `/ru/about` внутри сервера, адрес у пользователя не меняется. Канонический путь в чужой локали получает редирект: `/ru/about` → 307 → `/ru/o-nas`, query сохраняется.
+- **Входящий запрос.** Proxy переписывает `/ru/o-nas` → `/ru/about` внутри сервера, адрес у пользователя не меняется. Канонический путь в чужой локали получает редирект: `/ru/about` → 307 → `/ru/o-nas`, query сохраняется. Значения те же, запись может измениться (`%20` → `+`, `?flag` → `?flag=`): Next.js пересобирает query. Подписанные ссылки давай сразу на URL нужной локали.
 - **Исходящие ссылки.** `Link`, `useRouter`, `redirect` и `getPathname` строят `/ru/o-nas` из `/about`. `Link` и `useRouter` берут текущую локаль сами, `redirect` и `getPathname` получают её аргументом `locale`.
 
 ### Когда локализовать URL
@@ -91,8 +91,10 @@ pathnames: {
 Ниже реальное поведение шаблона (production-сборка):
 
 - **URL без префикса нестабилен для конкретного пользователя.** `/about` с `Accept-Language: ru` даёт 307 → `/ru/o-nas`. `/` с `Cookie: NEXT_LOCALE=uk` даёт 307 → `/uk`. Если поделиться английской ссылкой, у человека с русским браузером она откроется по-русски. Поэтому у каждой страницы должна быть версия в каждой локали, иначе верная ссылка приведёт на 404 ([11-dynamic-routes.md](./11-dynamic-routes.md#generatestaticparams-каждой-локали--slug-всех-языков)). Googlebot `Accept-Language` не присылает и видит английскую версию.
+- **Редирект по языку получает только загрузка страницы.** Префетчи и клики клиентского роутера остаются на языке своего URL, зачем — в [01-setup.md](./01-setup.md#7-srcproxyts).
+- **Если браузер блокирует cookie, на дефолтную локаль не перейти:** `/en/about` → `/about` → `/ru/o-nas`, как и с `localeCookie: false`. Если это важно, бери `localePrefix: 'always'` или `localeDetection: false`.
 - **Лишний префикс дефолтной локали убирается редиректом.** `/en/about` → 307 → `/about`. На document-запросе proxy заодно переписывает cookie на `en`, если она указывала на другую локаль.
-- **Явно выбрать дефолтную локаль можно только через `/en/...`.** Это делают `<Link locale>` и `router.replace(..., { locale })`, которые вдобавок пишут cookie на клиенте. Иначе detection по cookie или `Accept-Language` вернёт пользователя обратно. Серверный `redirect({ ..., forcePrefix: true })` cookie не пишет и помогает, только если браузер идёт по редиректу document-запросом. Из Server Action при включённом JS это не так: в браузере адрес становится `/en`, а страница остаётся на старом языке (проверено). Там cookie ставь сам ([13-locale-persistence.md](./13-locale-persistence.md#после-логина-язык-из-профиля)).
+- **Явно выбрать дефолтную локаль можно только через `/en/...`.** Это делают `<Link locale>` и `router.replace(..., { locale })`, которые вдобавок пишут cookie на клиенте. Иначе detection по cookie или `Accept-Language` вернёт пользователя обратно. Серверный `redirect({ ..., forcePrefix: true })` cookie не пишет, это делает proxy, если браузер идёт по редиректу document-запросом. Из Server Action при включённом JS это не так: страница откроется на английском, но в адресе останется `/en`, а cookie — старая (проверено). Там cookie ставь сам ([13-locale-persistence.md](./13-locale-persistence.md#после-логина-язык-из-профиля)).
 - **Matcher proxy должен ловить пути без префикса.** В [src/proxy.ts](../src/proxy.ts) так и сделано.
 - **Клиентский роутер не знает о rewrite.** После `/ru` он принимает `/about` за локаль `about`, поэтому в шаблоне стоит `experimental.optimisticRouting: false` ([06-navigation.md](./06-navigation.md#зачем-optimisticrouting-false)).
 - **Ответ на URL без префикса зависит от заголовков запроса.** Отсюда требования к CDN: [13-locale-persistence.md](./13-locale-persistence.md#cdn-и-кеширование).
@@ -107,13 +109,26 @@ pathnames: {
 
 - URL не уникальны по локалям, поэтому next-intl отключает `alternateLinks`, а поисковик на одном URL видит один язык;
 - кеш должен различать cookie;
-- выбор хранится только в cookie, поэтому документация советует подумать о долгом `maxAge` (см. [13-locale-persistence.md](./13-locale-persistence.md#почему-cookie-сессионная)).
+- выбор хранится только в cookie, поэтому документация советует подумать о долгом `maxAge` (см. [13-locale-persistence.md](./13-locale-persistence.md#почему-cookie-сессионная));
+- клиентский роутер после смены языка бесконечно повторяет prefetch (Next.js 16.5.3): адрес у всех языков один, а ответ на него другой.
+
+Поэтому для `never` нужны ещё три правки, проверены вместе в трёх браузерах:
+
+1. В [src/proxy.ts](../src/proxy.ts) оставь `export default createMiddleware(routing)`. С `handleI18nRouting` из шаблона каждый клик открывал бы страницу дефолтной локали: `byUrl` не смотрит на cookie, а URL о языке не говорит.
+2. Меняй язык перезагрузкой. В `onChange` у `LangSwitcher` вместо `router.replace`:
+
+   ```ts
+   // example
+   document.cookie = `NEXT_LOCALE=${next}; path=/; samesite=lax`
+   window.location.reload()
+   ```
+3. В обёртке [`Link`](../src/shared/ui/Link.tsx) поставь `prefetch={false}`: язык может сменить и соседняя вкладка.
 
 ### Как переключиться
 
-Поменяй `localePrefix` в `routing.ts`. При переходе на `always` навигационные API и `localizePath` подстроятся сами, а с ними hreflang и sitemap. Проверь две вещи: захардкоженные абсолютные URL и e2e-тесты на префиксы ([tests/e2e/routing.spec.ts](../tests/e2e/routing.spec.ts)). `optimisticRouting: false` после этого можно убрать.
+Поменяй `localePrefix` в `routing.ts`. При переходе на `always` навигационные API и `localizePath` подстроятся сами, а с ними hreflang и sitemap. Проверь две вещи: захардкоженные абсолютные URL и e2e-тесты на URL дефолтной локали. Это редиректы и cookie в `routing.spec.ts`, canonical и hreflang в `blog.spec.ts` и `seo.spec.ts`, sitemap в `seo.spec.ts`. `optimisticRouting: false` после этого можно убрать.
 
-С `never` так не выйдет. `localizePath` тогда возвращает один URL для всех локалей: `localizePath('ru', '/blog')` даёт `/blog`, отличаются только маршруты из `pathnames`. В результате [src/shared/seo/alternates.ts](../src/shared/seo/alternates.ts) выдаст hreflang, где все языки указывают на один адрес, а [src/app/sitemap.ts](../src/app/sitemap.ts) — повторяющиеся `<url>`. hreflang и sitemap придётся перестроить, например от доменов.
+С `never` так не выйдет. Кроме правок [выше](#never), меняется SEO: `localizePath` тогда возвращает один URL для всех локалей: `localizePath('ru', '/blog')` даёт `/blog`, отличаются только маршруты из `pathnames`. В результате [src/shared/seo/alternates.ts](../src/shared/seo/alternates.ts) выдаст hreflang, где все языки указывают на один адрес, а [src/app/sitemap.ts](../src/app/sitemap.ts) — повторяющиеся `<url>`. hreflang и sitemap придётся перестроить, например от доменов.
 
 ## `localeDetection`
 
@@ -148,7 +163,7 @@ Google прямо советует не редиректить пользова�
 localePrefix: { mode: 'as-needed', prefixes: { 'en-GB': '/gb' } },
 ```
 
-Ссылки, canonical и hreflang становятся `/gb/about`. OG-картинка и RSS остаются на `/en-GB/…`: они идут мимо proxy, и в `[locale]` должна прийти сама локаль. Старый адрес `/en-GB/about` при этом перестаёт работать: proxy считает его путём и редиректит на `/gb/en-GB/about`, а там 404. Префикс `/uk` для Британии не бери, если в проекте есть украинский: код `uk` уже занят, и `/uk/about` открывает `en-GB`.
+Ссылки, canonical и hreflang становятся `/gb/about`. OG-картинка и RSS остаются на `/en-GB/…`: они идут мимо proxy, и в `[locale]` должна прийти сама локаль. Старый адрес `/en-GB/about` при этом перестаёт работать: proxy считает его путём, ответ — 404 (в британском браузере — после редиректа на `/gb/en-GB/about`). Префикс `/uk` для Британии не бери, если в проекте есть украинский: код `uk` уже занят, и `/uk/about` открывает `en-GB`.
 
 ## Прочие опции, кратко
 
@@ -156,7 +171,7 @@ localePrefix: { mode: 'as-needed', prefixes: { 'en-GB': '/gb' } },
 - **`domains`** — локали по доменам, см. [ниже](#домены).
 - **`localeCookie`** — атрибуты cookie или `false`. С `false` есть ловушка: при `as-needed` и включённом `localeDetection` пользователь, чей `Accept-Language` не совпадает с дефолтной локалью, не может остаться на ней. `/about` → `Accept-Language: ru` → 307 `/ru/o-nas` на каждом заходе: без cookie запомнить выбор негде (`/en/about` → 307 `/about` без `Set-Cookie`, затем снова 307 `/ru/o-nas`). Поэтому `localeCookie: false` ставь вместе с `localeDetection: false`. Остальное про cookie — в [13-locale-persistence.md](./13-locale-persistence.md).
 - **`alternateLinks`** — HTTP-заголовок `Link` с hreflang от proxy. В шаблоне он `false`: заголовок строится от хоста запроса, а за reverse proxy или на preview-деплое этот хост отличается от канонического. hreflang выдают metadata и sitemap от `SITE_URL` ([07-metadata-seo.md](./07-metadata-seo.md)).
-- **`basePath` и `trailingSlash`** из `next.config` подхватывают и proxy, и навигационные API. Исключение — `getPathname`, а значит и `localizePath`: он возвращает путь без `basePath`. При `basePath` в matcher нужна отдельная запись `'/'`: без неё главная (`/base`) отвечает 404.
+- **`basePath` и `trailingSlash`** из `next.config` подхватывают и proxy, и навигационные API. Исключение — `getPathname`, а значит и `localizePath`: он возвращает путь без `basePath`. При `basePath` в matcher нужна отдельная запись `'/'`: без неё главная (`/base`) отвечает 404. Ещё поправь два места: `absoluteUrl` — `new URL('/base' + (path === '/' ? '' : path), SITE_URL)`, через него идут canonical, hreflang, sitemap, og:image, RSS и письма; и ссылку «Go home» в корневой `not-found.tsx` — это обычный `<a>`, Next.js префикс к нему не добавит. С `trailingSlash: true` допиши слэш в `ogImagePath` и в `localizePath` для `/`: `getPathname` отдаёт `/ru`, и иначе og:image и главные `/ru` и `/uk` в sitemap отвечают 308.
 
 ## Домены
 

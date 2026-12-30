@@ -13,6 +13,7 @@ GET /ru/o-nas
 src/proxy.ts ── createMiddleware(routing) из next-intl/middleware
    │  • путь без префикса (/, /about): cookie NEXT_LOCALE → Accept-Language;
    │    не en → 307 на /ru/…, en → rewrite на /en/… (as-needed)
+   │  • запрос клиентского роутера без префикса: всегда en, без редиректа
    │  • /en/about → 307 /about;  /ru/about → 307 /ru/o-nas (pathnames)
    │  • /ru/o-nas → внутренний rewrite на /ru/about
    │  • Set-Cookie NEXT_LOCALE: только document-запрос, локаль которого
@@ -124,7 +125,7 @@ export default getRequestConfig(async ({ locale }) => {
 
 Настройки собраны в [src/shared/i18n/routing.ts](../src/shared/i18n/routing.ts).
 
-- `localePrefix: 'as-needed'`. Английский живёт без префикса, остальные языки — с префиксом. Путь без префикса подчиняется определению языка: посетителя с cookie или `Accept-Language` для `ru` proxy уведёт на `/ru/…`.
+- `localePrefix: 'as-needed'`. Английский живёт без префикса, остальные языки — с префиксом. Путь без префикса подчиняется определению языка: посетителя с cookie или `Accept-Language` для `ru` proxy уведёт на `/ru/…`. Префетчи и клики клиентского роутера остаются на языке своего URL ([13-locale-persistence.md](./13-locale-persistence.md#где-cookie-влияет-на-язык-а-где-нет)).
 - `pathnames` содержит только маршруты, URL которых **различается** по локалям (сейчас это `/about`). Чтобы не перечислять там все остальные ради типов, [`@/shared/ui/Link`](../src/shared/ui/Link.tsx) принимает `href: string`. Строку с query или hash обёртка разбирает в объект, иначе `/about?x=1` потерял бы маппинг. Разбираются только абсолютные внутренние пути: якоря, внешние ссылки и `mailto:`/`tel:` обёртка не трогает. Для серверного кода есть `localizePath(locale, href)` в [navigation.ts](../src/shared/i18n/navigation.ts).
 - `localeCookie` не задан, поэтому `NEXT_LOCALE` — сессионная cookie (дефолт next-intl 4). Proxy ставит её и посетителю, который язык не выбирал, например пришедшему по ссылке на `/ru/…` из англоязычного браузера. Поэтому годовая cookie упирается в вопрос согласия по GDPR/ePrivacy и включается явно: `localeCookie: { maxAge }`. Когда именно cookie ставят proxy и клиентская навигация, разобрано в [13-locale-persistence.md](./13-locale-persistence.md#кто-и-когда-ставит-cookie).
 - `alternateLinks: false`. hreflang отдают metadata и sitemap от `SITE_URL`, а `Link`-заголовок proxy строился бы от хоста запроса, который за reverse proxy или на preview другой.
@@ -135,7 +136,7 @@ export default getRequestConfig(async ({ locale }) => {
 ### 7. SEO строится от одного origin и одного хелпера
 
 - [src/shared/config/site.ts](../src/shared/config/site.ts) задаёт `SITE_URL` (env → домен Vercel → localhost). От него строятся `metadataBase`, canonical, hreflang, sitemap и robots.
-- Каждая страница вызывает `buildPageMetadata({ href, title, description, contentLocale?, absoluteTitle?, noindex? })` из [shared/seo/metadata.ts](../src/shared/seo/metadata.ts). Хелпер собирает в одном месте canonical и hreflang, `og:url`, `og:locale` с `alternateLocale`, `og:site_name`, Twitter-теги и картинку. Без него страница получила бы от Next.js только og:title из шаблонного `<title>` («О шаблоне | Шаблон next-intl»), og:description, Twitter-теги и картинку из file convention, но ни canonical, ни hreflang, ни `og:url`, ни `og:locale`, ни `og:site_name`.
+- Каждая страница вызывает `buildPageMetadata({ href, title, description, contentLocale?, noindex? })` из [shared/seo/metadata.ts](../src/shared/seo/metadata.ts). Хелпер собирает в одном месте canonical и hreflang, `og:url`, `og:locale` с `alternateLocale`, `og:site_name`, Twitter-теги и картинку. Без него страница получила бы от Next.js только og:title из шаблонного `<title>` («О шаблоне | Шаблон next-intl»), og:description, Twitter-теги и картинку из file convention, но ни canonical, ни hreflang, ни `og:url`, ни `og:locale`, ни `og:site_name`.
 - og:image явно указывает на картинку своей локали (`/<locale>/opengraph-image`). Next.js сливает metadata поверхностно: страница со своим `openGraph` заменяет объект родителя целиком и теряет картинку из file convention, поэтому путь прописан руками. Matcher proxy исключает `opengraph-image`, иначе `as-needed` редиректил бы `/en/opengraph-image`. Шрифт Geist 600 для картинки грузится из Google Fonts на этапе сборки (только нужные глифы через `text=`). Встроенный шрифт `next/og` — Geist Regular: кириллица в нём есть, но жирного начертания нет, и `fontWeight: 600` без своего шрифта рисуется обычным. Арабского, иврита и CJK во встроенном шрифте нет, для таких локалей свой шрифт нужен в любом случае. Загрузчик шрифта помечен `'use cache'`, иначе картинка рендерилась бы на каждый запрос.
 - [sitemap.ts](../src/app/sitemap.ts) содержит по `<url>` на каждую пару «страница × локаль, в которой она есть» с полным набором hreflang и `x-default`. Demo-страницы в sitemap не попадают и помечены `noindex`.
 - У поста блога свой slug в каждом языке, и переведён он может быть не на все языки. Поэтому `href` принимает и карту `{ en: '/blog/hello-world', ru: '/blog/…' }`, а `contentLocale` у непереведённого поста направляет canonical на оригинал. Подробнее: [11-dynamic-routes.md](./11-dynamic-routes.md).
@@ -236,8 +237,8 @@ export default getRequestConfig(async ({ locale }) => {
 | Путь | Роль |
 |---|---|
 | [`next.config.ts`](../next.config.ts) | Плагин next-intl (`requestConfig`, `createMessagesDeclaration`), Cache Components, Tailwind для Turbopack, `optimisticRouting: false`, базовые security-заголовки |
-| [`scripts/check-translations.ts`](../scripts/check-translations.ts) | Ключи и типы значений, ICU-синтаксис, аргументы и их вид (текст/число/дата), склонение по числу, ключи `select`, теги, пустые строки, plural-категории CLDR |
-| [`tests/unit/`](../tests/unit/proxy-matcher.test.ts) | `node:test` без сборки: matcher proxy, `splitHref`, fallback переводов, письмо, рендер формы в каждой локали |
+| [`scripts/check-translations.ts`](../scripts/check-translations.ts) | Ключи и типы значений, ICU-синтаксис, аргументы и их вид (текст/число/дата), склонение по числу, ключи `select`, теги, пустые строки, plural-категории CLDR, повторы ключей в JSON |
+| [`tests/unit/`](../tests/unit/proxy-matcher.test.ts) | `node:test` без сборки: matcher proxy, `splitHref` и `localizePath`, fallback переводов, письмо, схема и рендер формы, сам `check:translations` |
 | [`tests/e2e/`](../tests/e2e/fixtures.ts), [`playwright.config.ts`](../playwright.config.ts) | E2e против production-сборки в Chromium, Firefox и WebKit, тест падает на любой console error |
 | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | CI: translations → lint → typecheck → build → `npm test` (unit, затем e2e) |
 | [`AGENTS.md`](../AGENTS.md) | Короткие правила для AI-агентов. Два блока в нём ведёт сам `next dev` |
