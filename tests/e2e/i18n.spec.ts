@@ -2,7 +2,7 @@ import messages from '../../src/shared/i18n/messages/en.json'
 
 import { LOCALES, expect, test } from './fixtures'
 
-const PAGES = ['/', '/about', '/blog', '/blog/hello-world', '/contact', '/demo/plurals', '/demo/formats', '/demo/errors']
+const PAGES = ['/', '/about', '/blog', '/blog/hello-world', '/blog/i18n-best-practices', '/contact', '/demo/plurals', '/demo/formats', '/demo/errors']
 
 // The fixture fails a test on any console error — this sweep renders every
 // page in every locale, so a Client Component reading a namespace that its
@@ -14,9 +14,34 @@ for (const locale of LOCALES) {
       expect(res?.status()).toBe(200)
       await expect(page.locator('html')).toHaveAttribute('lang', locale)
       await page.waitForLoadState('networkidle')
+
+      // Translations are longer than the English text, and an RTL locale mirrors
+      // the page: neither may cause a horizontal scroll on a phone.
+      await page.setViewportSize({ width: 360, height: 740 })
+      for (const dir of ['ltr', 'rtl']) {
+        const overflow = await page.evaluate((value) => {
+          const root = document.documentElement
+          root.dir = value
+          return root.scrollWidth - root.clientWidth
+        }, dir)
+        expect(overflow, `horizontal overflow, dir=${dir}`).toBe(0)
+      }
     })
   }
 }
+
+test('the header is mirrored in RTL', async ({ page }) => {
+  // No RTL locale in the template, so the direction is switched in the page.
+  await page.goto('/')
+  const navIsLeftOfSwitcher = async () => {
+    const nav = await page.getByRole('navigation').boundingBox()
+    const switcher = await page.getByRole('combobox').boundingBox()
+    return nav!.x < switcher!.x
+  }
+  expect(await navIsLeftOfSwitcher()).toBe(true)
+  await page.evaluate(() => (document.documentElement.dir = 'rtl'))
+  expect(await navIsLeftOfSwitcher()).toBe(false)
+})
 
 test.describe('messages sent to the client', () => {
   // A namespace object in the RSC payload of NextIntlClientProvider starts
@@ -69,10 +94,10 @@ test.describe('language switcher', () => {
     await page.waitForLoadState('networkidle')
   })
 
-  test('keeps dynamic params', async ({ page }) => {
+  test('opens the same post under its own slug', async ({ page }) => {
     await page.goto('/blog/hello-world')
     await page.getByRole('combobox', { name: 'Language' }).selectOption('uk')
-    await expect(page).toHaveURL(/\/uk\/blog\/hello-world$/)
+    await expect(page).toHaveURL(/\/uk\/blog\/pryvit-svit$/)
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Привіт, світ!')
   })
 })
@@ -89,7 +114,13 @@ test.describe('ICU demos', () => {
     await expect(page.getByText('1-й шаг · 2-й шаг')).toBeVisible()
   })
 
-  test('formats render on the server, live relative time hydrates', async ({ page }) => {
+  test('formats render on the server, live relative time in the browser', async ({ page, request }) => {
+    // The island has no text of its own in the HTML: the reader without JS gets
+    // the absolute date from the <Suspense> fallback.
+    const html = await (await request.get('/uk/demo/formats')).text()
+    expect(html).not.toContain('<time')
+    expect(html).toMatch(/<!--\$[?!~]?-->(?:<template[^>]*><\/template>)?15 березня 2026/)
+
     await page.goto('/uk/demo/formats')
     await expect(page.getByText('99,95 EUR')).toBeVisible()
     // Independent of how long ago the build ran: a fixed past date, "… тому".

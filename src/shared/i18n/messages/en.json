@@ -75,6 +75,7 @@
     "title": "Blog",
     "intro": "Examples of dynamic routes with localized metadata.",
     "publishedOn": "Published on {date, date, long}",
+    "notTranslated": "This post isn't translated yet. Language of the original: {language}.",
     "noResults": "No posts yet."
   },
   "contact": {
@@ -100,6 +101,10 @@
     "submit": "Send",
     "submitting": "Sending…",
     "successToast": "Thanks! Your message was received."
+  },
+  "contactEmail": {
+    "subject": "We received your message",
+    "body": "<p>Thank you for contacting us! We received your message on {date, date, long} and will reply soon.</p><p><link>Back to the site</link></p>"
   },
   "notFound": {
     "title": "Page not found",

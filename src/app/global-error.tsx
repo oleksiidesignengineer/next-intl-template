@@ -24,6 +24,7 @@ export default function GlobalError({ error, retry }: Pick<ErrorInfo, 'error' | 
 
   return (
     <html lang="en">
+      <title>Something went wrong</title>
       <body
         style={{
           fontFamily:

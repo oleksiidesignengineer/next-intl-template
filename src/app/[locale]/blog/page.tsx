@@ -1,18 +1,28 @@
 import { getLocale, getTranslations } from 'next-intl/server'
 
-import { getAllPosts } from '@/entities/post'
+import { getPosts } from '@/entities/post'
+import { blogFeedPath } from '@/shared/seo/feed'
 import { buildPageMetadata } from '@/shared/seo/metadata'
 import Link from '@/shared/ui/Link'
 
 export async function generateMetadata() {
+  const locale = await getLocale()
   const t = await getTranslations('blog')
-  return buildPageMetadata({ href: '/blog', title: t('title'), description: t('intro') })
+  const metadata = await buildPageMetadata({
+    href: '/blog',
+    title: t('title'),
+    description: t('intro'),
+  })
+  // <link rel="alternate" type="application/rss+xml">: feed readers find the
+  // feed of this language from the page URL.
+  const types = { 'application/rss+xml': [{ url: blogFeedPath(locale), title: t('title') }] }
+  return { ...metadata, alternates: { ...metadata.alternates, types } }
 }
 
 export default async function BlogIndexPage() {
-  const locale = await getLocale()
   const t = await getTranslations('blog')
-  const posts = getAllPosts()
+  // Only posts translated into this locale.
+  const posts = getPosts(await getLocale())
 
   if (posts.length === 0) {
     return <p className="text-gray-500">{t('noResults')}</p>
@@ -26,22 +36,21 @@ export default async function BlogIndexPage() {
       </header>
 
       <ul className="space-y-6">
-        {posts.map((post) => {
-          const translation = post.translations[locale]
-          return (
-            <li key={post.slug} className="border-b border-gray-200 pb-6">
-              <p className="text-xs text-gray-500 mb-1">
-                {t('publishedOn', { date: new Date(post.publishedAt) })}
-              </p>
-              <h2 className="text-xl font-semibold">
-                <Link href={`/blog/${post.slug}`} className="text-blue-600 hover:underline">
-                  {translation.title}
-                </Link>
-              </h2>
-              <p className="text-gray-700 mt-1">{translation.excerpt}</p>
-            </li>
-          )
-        })}
+        {posts.map((post) => (
+          <li key={post.slug} className="border-b border-gray-200 pb-6">
+            <p className="text-xs text-gray-500 mb-1">
+              {t('publishedOn', { date: new Date(post.publishedAt) })}
+            </p>
+            <h2 className="text-xl font-semibold">
+              {/* By default only the part shared by all posts is prefetched
+                  (partialPrefetching). A post is static, so load it whole. */}
+              <Link href={post.href} prefetch className="text-blue-600 hover:underline">
+                {post.title}
+              </Link>
+            </h2>
+            <p className="text-gray-700 mt-1">{post.excerpt}</p>
+          </li>
+        ))}
       </ul>
     </section>
   )

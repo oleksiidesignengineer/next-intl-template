@@ -11,8 +11,9 @@ const INITIAL_STATE: ContactFormState = { status: 'idle' }
 type Props = {
   /**
    * submitContact with the locale already bound — bind it in a Server
-   * Component (contact/page.tsx). Binding inside this Client Component makes
-   * the no-JS form submission hang on Next.js 16.4.
+   * Component (contact/page.tsx). Calling .bind while rendering the component
+   * that calls useActionState hangs the server on a no-JS submission: React
+   * suspends on a new bound-arguments promise on every render (Next.js 16.5).
    */
   action: (state: ContactFormState, formData: FormData) => Promise<ContactFormState>
 }

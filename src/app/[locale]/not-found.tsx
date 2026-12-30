@@ -5,15 +5,14 @@ import Link from '@/shared/ui/Link'
 /**
  * Localized 404 inside [locale]: rendered for notFound() from pages of this
  * segment and, via [...rest]/page.tsx, for every unknown URL inside a locale:
- * /ru/foo, and also /ru/blog/unknown-slug — dynamicParams = false in the layout
- * closes the blog/[slug] route, so such a URL falls through to [...rest].
+ * /ru/foo.
  *
  * A Server Component: next-intl's useTranslations works in non-async Server
  * Components too, so the `notFound` namespace never ships to the client.
  *
- * The tab title stays the site name from the layout: a segment not-found
- * can't export metadata (only the root one can), and a <title> rendered here
- * would be a second <title> in <head>. The page is noindex anyway.
+ * The tab title comes from generateMetadata of the page that called notFound()
+ * ([...rest] or blog/[slug]): metadata exported here would not reach it. The
+ * page is noindex, Next.js adds that itself.
  */
 export default function NotFound() {
   const t = useTranslations('notFound')

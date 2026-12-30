@@ -1,3 +1,4 @@
+import { cacheLife } from 'next/cache'
 import { notFound } from 'next/navigation'
 import { ImageResponse } from 'next/og'
 import { hasLocale } from 'next-intl'
@@ -18,10 +19,7 @@ import { OG_IMAGE_SIZE } from '@/shared/seo/og-image'
 export const size = OG_IMAGE_SIZE
 export const contentType = 'image/png'
 
-// Only the known locales; anything else is a 404 without rendering or caching.
-// (Remove `dynamicParams` if you enable cacheComponents — it isn't supported
-// there; the notFound() below keeps unknown locales out.)
-export const dynamicParams = false
+// Pre-render the known locales; the notFound() below keeps unknown ones out.
 export function generateStaticParams() {
   return routing.locales.map((locale) => ({ locale }))
 }
@@ -56,8 +54,10 @@ export default async function OpenGraphImage({ params }: { params: Promise<{ loc
     {
       ...OG_IMAGE_SIZE,
       // next/og's built-in font is Geist Regular (400). A 600 weight needs the
-      // font file; so does a script Geist lacks (Arabic, Hebrew, CJK) — use a
-      // family that has it, e.g. 'Noto+Sans+Arabic', or the build fails here.
+      // font file; so does a script Geist lacks (Arabic, Hebrew, CJK), or the
+      // build fails here. For an RTL locale use a ready-made PNG instead: next/og
+      // has no bidi support, so the words come out in the wrong order
+      // (docs/07-metadata-seo.md).
       fonts: [
         {
           name: 'Geist',
@@ -73,10 +73,15 @@ export default async function OpenGraphImage({ params }: { params: Promise<{ loc
  * TTF subset with just the glyphs of `text` (Vercel's documented pattern).
  * Runs at build time, like next/font/google — the build needs network access.
  * Google Fonts answers 400 when the family lacks glyphs of `text`.
- * Alternatively, commit a .ttf and read it with fs.readFile.
- * With cacheComponents enabled, mark this function 'use cache'.
+ * Alternatively, commit a .ttf and read it with fs.readFile (keep 'use cache').
  */
 async function loadGoogleFont(family: string, text: string): Promise<ArrayBuffer> {
+  // Without it the images aren't pre-rendered: the font would be fetched again
+  // for every request of an image.
+  'use cache'
+  // The default lifetime is 15 minutes: the running server would download the
+  // font again and redraw the image after it. 'max' is 30 days.
+  cacheLife('max')
   const url = `https://fonts.googleapis.com/css2?family=${family}&text=${encodeURIComponent(text)}`
   const css = await fetch(url).then((res) => (res.ok ? res.text() : ''))
   const source = css.match(/src: url\((.+?)\) format\('(?:opentype|truetype)'\)/)?.[1]

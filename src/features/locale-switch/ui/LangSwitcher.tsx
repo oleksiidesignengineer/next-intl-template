@@ -6,7 +6,6 @@ import { useParams } from 'next/navigation'
 import { useTransition } from 'react'
 
 import { usePathname, useRouter } from '@/shared/i18n/navigation'
-import { searchParamsToObject } from '@/shared/lib/search-params'
 
 type Props = {
   /** Accessible name of the <select>, translated on the server. */
@@ -35,9 +34,9 @@ export default function LangSwitcher({ label, options }: Props) {
         // Read the query at the moment of switching instead of via
         // useSearchParams(): that hook would opt the switcher out of static
         // rendering (it'd render only on the client, inside a Suspense boundary).
-        // The #hash is not kept: next-intl's router ignores it, and navigating
-        // around it would mean re-implementing its cookie sync.
-        const query = searchParamsToObject(new URLSearchParams(window.location.search))
+        // The #hash is not kept: next-intl's router ignores it. A workaround
+        // is described in docs/06-navigation.md.
+        const query = window.location.search
         startTransition(() => {
           router.replace(
             // @ts-expect-error -- TypeScript validates that only known params

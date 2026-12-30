@@ -2,7 +2,8 @@
  * Localization integrity checks. Run with: npm run check:translations
  *
  * Against the source locale (routing.defaultLocale), for every other locale:
- *   1. Key parity — exactly the same keys.
+ *   1. Key parity — exactly the same keys (a regional variant of the source
+ *      language, en-GB next to en, may hold only the differences).
  *   2. Value-type parity — each leaf has the same JS type (string/array/…).
  *   3. ICU parity — every message uses the same arguments ({name}, {count, …})
  *      with the same kind of value (text / number / date), declines by number
@@ -13,7 +14,7 @@
  *
  * For every locale, including the source:
  *   4. No empty strings — '' is a value, so the default-locale fallback in
- *      request.ts would not kick in and the UI would show nothing.
+ *      load-messages.ts would not kick in and the UI would show nothing.
  *   5. ICU syntax — each message parses (unbalanced braces, select/plural
  *      without an `other` branch, unclosed tags).
  *   6. Plural categories — `plural`/`selectordinal` branches use only the
@@ -166,6 +167,8 @@ function checkIcu(locale: string, leaves: Map<string, unknown>): Map<string, Icu
 
 const diff = (a: Iterable<string>, b: { has(x: string): boolean }) => [...a].filter((x) => !b.has(x))
 
+const languageOf = (locale: string) => new Intl.Locale(locale).language
+
 const source = loadLocale(SOURCE_LOCALE)
 const sourceIcu = checkIcu(SOURCE_LOCALE, source)
 
@@ -173,8 +176,11 @@ for (const locale of routing.locales) {
   if (locale === SOURCE_LOCALE) continue
   const target = loadLocale(locale)
 
+  // A regional variant of the source language (en-GB next to en) holds only the
+  // differences: loadMessages takes the rest from the source locale.
+  const isVariant = languageOf(locale) === languageOf(SOURCE_LOCALE)
   for (const key of source.keys()) {
-    if (!target.has(key)) report(locale, key, `missing (present in ${SOURCE_LOCALE})`)
+    if (!isVariant && !target.has(key)) report(locale, key, `missing (present in ${SOURCE_LOCALE})`)
   }
   for (const key of target.keys()) {
     if (!source.has(key)) report(locale, key, `extra (absent from ${SOURCE_LOCALE})`)

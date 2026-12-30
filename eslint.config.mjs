@@ -61,10 +61,10 @@ const eslintConfig = defineConfig([
       }],
     },
   },
-  // The two root 404s render without a locale: plain next/link to "/" is
-  // right there (the proxy picks the visitor's locale).
+  // The root 404 renders without a locale: plain next/link to "/" is right
+  // there (the proxy picks the visitor's locale).
   {
-    files: ["src/app/global-not-found.tsx", "src/app/not-found.tsx"],
+    files: ["**/app/not-found.tsx"],
     rules: {
       "no-restricted-imports": ["error", { patterns: fsdPatterns }],
     },

@@ -1,15 +1,22 @@
 import type { Metadata } from 'next'
+import type { Locale } from 'next-intl'
 import { getLocale, getTranslations } from 'next-intl/server'
 
 import { routing } from '@/shared/i18n/routing'
 
-import { buildAlternates } from './alternates'
+import { type LocalizedHref, buildAlternates } from './alternates'
 import { OG_IMAGE_SIZE, ogImagePath } from './og-image'
 import { OG_LOCALE } from './og-locale'
 
 type PageMetadataInput = {
-  /** Canonical internal href of the page: '/about', '/blog/hello-world'. */
-  href: string
+  /** Canonical internal href of the page ('/about'), or a map if it differs by locale. */
+  href: LocalizedHref
+  /**
+   * Language of the main content when it's not the locale of the URL: an
+   * untranslated post shown in its original language. Such a page is a duplicate
+   * of the original, so its canonical points there and it gets no hreflang.
+   */
+  contentLocale?: Locale
   title: string
   description: string
   /** Use `title` as-is instead of applying the layout's `%s | Site` template. */
@@ -30,6 +37,7 @@ type PageMetadataInput = {
  */
 export async function buildPageMetadata({
   href,
+  contentLocale,
   title,
   description,
   absoluteTitle = false,
@@ -38,22 +46,23 @@ export async function buildPageMetadata({
   // Resolved from next/root-params via src/shared/i18n/request.ts.
   const locale = await getLocale()
   const t = await getTranslations('site')
-  const alternates = buildAlternates(locale, href)
+  const pageLocale = contentLocale ?? locale
+  const { canonical, languages } = buildAlternates(pageLocale, href)
   const image = { url: ogImagePath(locale), ...OG_IMAGE_SIZE, alt: t('name') }
 
   return {
     title: absoluteTitle ? { absolute: title } : title,
     description,
-    alternates,
+    alternates: { canonical, ...(pageLocale === locale && { languages }) },
     openGraph: {
       type: 'website',
       siteName: t('name'),
-      url: alternates.canonical,
+      url: canonical,
       title,
       description,
-      locale: OG_LOCALE[locale],
+      locale: OG_LOCALE[pageLocale],
       alternateLocale: routing.locales
-        .filter((other) => other !== locale)
+        .filter((other) => other !== pageLocale && languages[other])
         .map((other) => OG_LOCALE[other]),
       images: [image],
     },

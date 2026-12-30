@@ -10,38 +10,48 @@
     "typecheck": "next typegen && tsc --noEmit --incremental false",
     "check:translations": "tsx scripts/check-translations.ts",
     "test": "npm run test:unit && npm run test:e2e",
-    "test:unit": "tsx --test tests/unit/*.test.ts",
+    "test:unit": "tsx --test \"tests/unit/*.test.{ts,tsx}\"",
     "test:e2e": "playwright test"
   },
   "engines": {
     "node": ">=24"
   },
   "dependencies": {
-    "next": "16.4.3",
-    "next-intl": "^4.14.9",
+    "next": "16.5.3",
+    "next-intl": "^4.17.5",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sonner": "^2.0.8",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@formatjs/icu-messageformat-parser": "^3.5.22",
-    "@playwright/test": "^1.64.1",
-    "@tailwindcss/postcss": "^4",
+    "@formatjs/icu-messageformat-parser": "^3.5.24",
+    "@playwright/test": "^1.66.1",
+    "@tailwindcss/turbopack": "^4",
     "@types/node": "^24",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "eslint": "^9",
-    "eslint-config-next": "16.4.3",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.3",
     "tailwindcss": "^4",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.18",
     "typescript": "~6.0.3"
   },
   "allowScripts": {
     "@parcel/watcher": false,
     "@swc/core": false,
     "esbuild": false,
-    "fsevents": false,
-    "unrs-resolver": false
+    "fsevents": false
+  },
+  "overrides": {
+    "eslint-plugin-import": {
+      "eslint": "$eslint"
+    },
+    "eslint-plugin-jsx-a11y": {
+      "eslint": "$eslint"
+    },
+    "eslint-plugin-react": {
+      "eslint": "$eslint"
+    }
   }
 }

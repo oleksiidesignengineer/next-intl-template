@@ -114,12 +114,23 @@ test.describe('404s', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Страница не найдена')
     await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
     await expect(page.getByRole('navigation', { name: 'Основная навигация' })).toBeVisible()
+    await expect(page).toHaveTitle('Страница не найдена | Шаблон next-intl')
   })
 
-  test('unknown blog slug (route closed by dynamicParams = false) → localized 404', async ({ page }) => {
-    const res = await page.goto('/uk/blog/does-not-exist')
+  test('unknown blog slug → a real 404 on the FIRST request, not a soft 404', async ({ page }, testInfo) => {
+    // Without `ensureStatic` on the page the first request would answer 200, and
+    // only the following ones 404 — so every run needs a slug of its own.
+    const slug = `does-not-exist-${testInfo.project.name}-${Date.now()}`
+    const res = await page.goto(`/uk/blog/${slug}`)
     expect(res?.status()).toBe(404)
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Сторінку не знайдено')
+    await expect(page).toHaveTitle('Сторінку не знайдено | Шаблон next-intl')
+  })
+
+  test('a slug with a literal percent sign → 404, not a 500', async ({ request }) => {
+    for (const path of ['/blog/100%25', '/ru/blog/50%25-off']) {
+      expect((await request.get(path)).status(), path).toBe(404)
+    }
   })
 
   test('unknown first segment is an unprefixed path → localized 404', async ({ page }) => {
@@ -131,18 +142,13 @@ test.describe('404s', () => {
     await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible()
   })
 
-  test('unknown API path (skipped by the proxy) → plain root 404', async ({ page }) => {
-    const res = await page.goto('/api/does-not-exist')
-    expect(res?.status()).toBe(404)
-    await expect(page.getByText('Page not found')).toBeVisible()
-    await expect(page).toHaveTitle('Page not found')
-  })
-
-  test('request without a locale (skipped by the proxy) → English root 404', async ({ page }) => {
-    const res = await page.goto('/unknown.txt')
-    expect(res?.status()).toBe(404)
-    await expect(page.getByText('Page not found')).toBeVisible()
-    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
-    await expect(page).toHaveTitle('Page not found')
-  })
+  for (const path of ['/api/does-not-exist', '/unknown.txt', '/nested/unknown.txt']) {
+    test(`${path} (skipped by the proxy, no locale) → English root 404`, async ({ page }) => {
+      const res = await page.goto(path)
+      expect(res?.status()).toBe(404)
+      await expect(page.getByText('Page not found')).toBeVisible()
+      await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+      await expect(page).toHaveTitle('Page not found')
+    })
+  }
 })

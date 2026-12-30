@@ -17,18 +17,12 @@ const geist = Geist({
 })
 
 // Pre-render every locale at build time. With next/root-params this is all
-// static rendering needs — no setRequestLocale in layouts or pages.
+// static rendering needs — no setRequestLocale in layouts or pages. Unknown
+// locales end in notFound() of request.ts (`dynamicParams = false` doesn't exist
+// with cacheComponents).
 export function generateStaticParams() {
   return routing.locales.map((locale) => ({ locale }))
 }
-
-// The set of locales — and, inherited, of blog slugs — is closed: unknown
-// values are a 404 instead of an on-demand render cached per URL.
-// `false` in ANY segment closes the whole route, so a project with params from
-// a CMS removes this line (a nested `dynamicParams = true` doesn't reopen it);
-// notFound() in request.ts and the pages then keeps unknown values out. Also
-// remove it when enabling cacheComponents (not supported there).
-export const dynamicParams = false
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('site')
@@ -58,8 +52,14 @@ export default async function LocaleLayout({ children }: LayoutProps<'/[locale]'
         <ClientMessages namespaces={['error']}>
           <SiteHeader />
           <main className="flex-1 container mx-auto px-4 py-8">{children}</main>
-          {/* Text direction is read from <html dir> by sonner itself. */}
-          <Toaster position="top-right" richColors containerAriaLabel={t('notifications')} />
+          {/* Text direction is read from <html dir> by sonner itself, but its
+              position is physical: mirror it, or toasts cover the start of the
+              navigation in RTL. */}
+          <Toaster
+            position={TEXT_DIRECTION[locale] === 'rtl' ? 'top-left' : 'top-right'}
+            richColors
+            containerAriaLabel={t('notifications')}
+          />
         </ClientMessages>
       </body>
     </html>

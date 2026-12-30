@@ -8,6 +8,8 @@ import { routing } from '@/shared/i18n/routing'
 
 import { buildContactSchema } from '../model/schema'
 
+import { buildConfirmationEmail } from './confirmation-email'
+
 type ContactValues = z.input<ReturnType<typeof buildContactSchema>>
 
 export type ContactFormState =
@@ -54,12 +56,24 @@ export async function submitContact(
   }
 
   try {
-    // Replace this with your real side effect: send email, write to DB,
-    // enqueue a job, etc. The action runs on the server, so secrets stay
-    // on the server.
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    // The action runs on the server, so secrets stay on the server. In a real
+    // project add a rate limit or captcha: the address is not verified.
+    await saveMessage(parsed.data)
+    const email = await buildConfirmationEmail(locale, new Date())
+    await sendEmail({ to: values.email, ...email })
     return { status: 'success' }
   } catch {
     return { status: 'error', formError: t('unknown'), values }
   }
+}
+
+/** Stub: store the message or forward it to your team, or it is lost. */
+async function saveMessage(message: ContactValues) {
+  if (process.env.NODE_ENV === 'development') console.info('[contact]', message)
+}
+
+/** Stub: replace it with your email provider. In dev it prints the email. */
+async function sendEmail(email: { to: string; subject: string; html: string }) {
+  if (process.env.NODE_ENV === 'development') console.info('[email]', email)
+  await new Promise((resolve) => setTimeout(resolve, 500))
 }

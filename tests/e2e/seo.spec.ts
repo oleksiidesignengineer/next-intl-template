@@ -19,11 +19,11 @@ test.describe('page metadata', () => {
   })
 
   test('each page has its own localized OpenGraph tags and image', async ({ page, request }) => {
-    await page.goto('/uk/blog/hello-world')
+    await page.goto('/uk/blog/pryvit-svit')
     const og = (property: string) => page.locator(`meta[property="${property}"]`)
     await expect(og('og:title')).toHaveAttribute('content', 'Привіт, світ!')
     await expect(og('og:locale')).toHaveAttribute('content', 'uk_UA')
-    await expect(og('og:url')).toHaveAttribute('content', url('/uk/blog/hello-world'))
+    await expect(og('og:url')).toHaveAttribute('content', url('/uk/blog/pryvit-svit'))
     await expect(page.locator('meta[name="twitter:card"]')).toHaveAttribute('content', 'summary_large_image')
 
     const image = await og('og:image').first().getAttribute('content')
@@ -67,7 +67,7 @@ test.describe('page metadata', () => {
 test.describe('sitemap.xml and robots.txt', () => {
   test('one <url> per page per locale, each with the full hreflang set', async ({ request }) => {
     const xml = await (await request.get('/sitemap.xml')).text()
-    for (const path of ['/', '/about', '/ru/o-nas', '/uk/pro-nas', '/ru/contact', '/uk/blog/hello-world']) {
+    for (const path of ['/', '/about', '/ru/o-nas', '/uk/pro-nas', '/ru/contact', '/uk/blog/pryvit-svit']) {
       expect(xml).toContain(`<loc>${url(path)}</loc>`)
     }
     expect(xml).toContain(`hreflang="x-default" href="${url('/about')}"`)
