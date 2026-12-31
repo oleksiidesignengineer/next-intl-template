@@ -12,6 +12,11 @@ test.describe('contact form (Server Action)', () => {
     // React resets <form action> after every submission; the values survive.
     await expect(page.getByLabel('Email')).toHaveValue('not-an-email')
     await expect(page.getByLabel('Сообщение')).toHaveValue('short')
+    // The error belongs to its field, and the first wrong field gets the focus:
+    // the disabled button has lost it.
+    await expect(page.getByLabel('Email')).toHaveAccessibleDescription('Введи корректный email')
+    await expect(page.getByLabel('Email')).toBeFocused()
+    expect(await page.locator('[data-sonner-toast]').count()).toBe(0)
   })
 
   test('success shows a localized toast and clears the form', async ({ page }) => {
@@ -19,12 +24,65 @@ test.describe('contact form (Server Action)', () => {
     await page.getByLabel('Email').fill('user@example.com')
     await page.getByLabel('Повідомлення').fill('Long enough message')
     await page.getByRole('button', { name: 'Надіслати' }).click()
+    // No second message from an impatient click.
+    await expect(page.getByRole('button', { name: 'Надсилаємо…' })).toBeDisabled()
 
     // Inline status in the form (works without JS) + the client-only toast.
-    await expect(page.locator('form [role="status"]')).toHaveText('Дякуємо! Повідомлення отримане.')
-    await expect(page.locator('[data-sonner-toast]')).toContainText('Дякуємо! Повідомлення отримане.')
+    await expect(page.locator('form [role="status"]')).toHaveText('Дякуємо! Повідомлення отримано.')
+    await expect(page.locator('[data-sonner-toast]')).toContainText('Дякуємо! Повідомлення отримано.')
     await expect(page.getByLabel('Email')).toHaveValue('')
     await expect(page.getByRole('region', { name: /Сповіщення/ })).toBeAttached()
+  })
+
+  test('a failed request keeps the text and shows a translated error', async ({ page, consoleErrors }) => {
+    await page.goto('/ru/contact')
+    await page.getByLabel('Email').fill('user@example.com')
+    await page.getByLabel('Сообщение').fill('Long enough message')
+    // No network, a new deployment, a body over the limit: the action never runs.
+    await page.route('**/ru/contact', (route) =>
+      route.request().method() === 'POST' ? route.abort() : route.continue()
+    )
+    await page.getByRole('button', { name: 'Отправить' }).click()
+
+    await expect(page.getByText('Не удалось отправить сообщение.')).toBeVisible()
+    await expect(page.getByLabel('Сообщение')).toHaveValue('Long enough message')
+    // The aborted request is the only expected source of errors here, and every
+    // engine prints it in its own way.
+    consoleErrors.length = 0
+  })
+
+  test('the success toast is not repeated after coming back to the form', async ({ page }) => {
+    await page.goto('/ru/contact')
+    await page.getByLabel('Email').fill('user@example.com')
+    await page.getByLabel('Сообщение').fill('Long enough message')
+    await page.getByRole('button', { name: 'Отправить' }).click()
+    const toast = page.locator('[data-sonner-toast]')
+    await expect(toast).toHaveCount(1)
+
+    // Next.js keeps the page hidden and runs its effects again on return.
+    await page.getByRole('link', { name: 'Блог' }).click()
+    await expect(page).toHaveURL(/\/ru\/blog$/)
+    await page.goBack()
+    await expect(page.getByLabel('Сообщение')).toBeVisible()
+    // Longer than a toast needs to appear. The first one may still be there.
+    await page.waitForTimeout(500)
+    expect(await toast.count()).toBeLessThan(2)
+  })
+
+  test('an unknown locale in the bound argument falls back to English', async ({ request, baseURL }) => {
+    // The bound argument travels through the client, without JS in a hidden field.
+    const html = await (await request.get('/ru/contact')).text()
+    const multipart: Record<string, string> = {}
+    for (const [, name, value = ''] of html.matchAll(/<input type="hidden" name="([^"]+)"(?: value="([^"]*)")?/g)) {
+      multipart[name] = value.replaceAll('&quot;', '"').replace('"ru"', '"xx"')
+    }
+    expect(JSON.stringify(multipart)).toContain('xx')
+    const response = await request.post('/ru/contact', {
+      headers: { origin: baseURL! },
+      multipart: { ...multipart, email: 'bad', message: 'Long enough message' },
+    })
+    expect(response.status()).toBe(200)
+    expect(await response.text()).toContain('Please enter a valid email')
   })
 
   test.describe('without JavaScript', () => {
@@ -46,7 +104,7 @@ test.describe('contact form (Server Action)', () => {
       await page.getByLabel('Email').fill('user@example.com')
       await page.getByLabel('Повідомлення').fill('Long enough message')
       await page.getByRole('button', { name: 'Надіслати' }).click()
-      await expect(page.locator('form [role="status"]')).toHaveText('Дякуємо! Повідомлення отримане.')
+      await expect(page.locator('form [role="status"]')).toHaveText('Дякуємо! Повідомлення отримано.')
     })
   })
 })
@@ -65,6 +123,34 @@ test('error boundary is localized and `retry` recovers', async ({ page, consoleE
   // MISSING_MESSAGE from error.tsx — stays and fails the test via the fixture.
   const unexpected = consoleErrors.filter(
     (message) => !message.includes('Demo error thrown on purpose') && message.trim() !== 'Error'
+  )
+  consoleErrors.splice(0, consoleErrors.length, ...unexpected)
+})
+
+test('global-error replaces a broken layout and `retry` restores the page', async ({ page, consoleErrors }) => {
+  await page.goto('/ru/o-nas')
+  // The language switcher sits in the root layout, out of reach of
+  // [locale]/error.tsx. next-intl writes the cookie inside its transition.
+  await page.evaluate(() =>
+    Object.defineProperty(document, 'cookie', {
+      get: () => '',
+      set() {
+        throw new Error('Layout error thrown on purpose')
+      },
+    })
+  )
+  await page.getByRole('combobox', { name: 'Язык' }).selectOption('uk')
+
+  const alert = page.getByRole('alert')
+  await expect(alert.getByRole('heading')).toHaveText('Something went wrong')
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await expect(page).toHaveTitle('Something went wrong')
+  await alert.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('О шаблоне')
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
+
+  const unexpected = consoleErrors.filter(
+    (message) => !message.includes('Layout error thrown on purpose') && message.trim() !== 'Error'
   )
   consoleErrors.splice(0, consoleErrors.length, ...unexpected)
 })

@@ -2,7 +2,8 @@
  * Localization integrity checks. Run with: npm run check:translations
  *
  * Against the source locale (routing.defaultLocale), for every other locale:
- *   1. Key parity — exactly the same keys.
+ *   1. Key parity — exactly the same keys (a regional variant of the source
+ *      language, en-GB next to en, may hold only the differences).
  *   2. Value-type parity — each leaf has the same JS type (string/array/…).
  *   3. ICU parity — every message uses the same arguments ({name}, {count, …})
  *      with the same kind of value (text / number / date), declines by number
@@ -13,13 +14,17 @@
  *
  * For every locale, including the source:
  *   4. No empty strings — '' is a value, so the default-locale fallback in
- *      request.ts would not kick in and the UI would show nothing.
+ *      load-messages.ts would not kick in and the UI would show nothing.
  *   5. ICU syntax — each message parses (unbalanced braces, select/plural
  *      without an `other` branch, unclosed tags).
  *   6. Plural categories — `plural`/`selectordinal` branches use only the
  *      categories CLDR defines for that locale, and if a message spells out
  *      any of them besides `other`, it spells out all of them (e.g. ru needs
  *      one/few/many/other: "Минимум 2 символов" is the classic bug).
+ *   7. The number in plural branches — if `other` prints it, so does every
+ *      category that stands for several numbers (ru `one` is 1, 21, 31, …:
+ *      "one {один элемент}" would be shown for 21).
+ *   8. JSON — valid, and no key is written twice (JSON.parse keeps the last).
  *
  * Missing client-side messages are not checked here — they depend on which
  * namespaces each <ClientMessages> passes; the e2e suite fails on any console
@@ -32,6 +37,7 @@ import { join } from 'node:path'
 
 import {
   type MessageFormatElement,
+  type PluralElement,
   TYPE,
   parse,
 } from '@formatjs/icu-messageformat-parser'
@@ -42,6 +48,10 @@ const MESSAGES_DIR = join(process.cwd(), 'src/shared/i18n/messages')
 const SOURCE_LOCALE = routing.defaultLocale
 
 type Json = Record<string, unknown>
+
+const problems: string[] = []
+const report = (locale: string, key: string, message: string) =>
+  problems.push(`${locale}: ${key} — ${message}`)
 
 function valueType(value: unknown): string {
   if (Array.isArray(value)) return 'array'
@@ -62,8 +72,22 @@ function collectLeaves(obj: Json, prefix = '', out = new Map<string, unknown>())
   return out
 }
 
+/** Object keys written in a JSON text: strings followed by a colon. */
+const countKeys = (json: string) =>
+  [...json.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)].filter(([, colon]) => colon).length
+
 function loadLocale(locale: string): Map<string, unknown> {
-  return collectLeaves(JSON.parse(readFileSync(join(MESSAGES_DIR, `${locale}.json`), 'utf-8')))
+  const text = readFileSync(join(MESSAGES_DIR, `${locale}.json`), 'utf-8')
+  let messages: Json
+  try {
+    messages = JSON.parse(text)
+  } catch (error) {
+    throw new Error(`${locale}.json: ${(error as Error).message}`)
+  }
+  if (countKeys(text) !== countKeys(JSON.stringify(messages))) {
+    report(locale, `${locale}.json`, 'the same key is written twice, only the last value is used')
+  }
+  return collectLeaves(messages)
 }
 
 /** What a caller passes: `{name}` and select take text, plural takes a number… */
@@ -75,8 +99,17 @@ type IcuInfo = {
   pluralArgs: Set<string>
   selectKeys: Map<string, Set<string>>
   tags: Set<string>
-  plurals: { arg: string; ordinal: boolean; categories: string[] }[]
+  plurals: { arg: string; ordinal: boolean; categories: string[]; options: PluralElement['options'] }[]
 }
+
+/** Does the text print the number: `#`, {count} or {count, number}? */
+const printsNumber = (elements: MessageFormatElement[], arg: string): boolean =>
+  elements.some(
+    (el) =>
+      el.type === TYPE.pound ||
+      ((el.type === TYPE.argument || el.type === TYPE.number) && el.value === arg) ||
+      (el.type === TYPE.tag && printsNumber(el.children, arg))
+  )
 
 function analyze(
   elements: MessageFormatElement[],
@@ -111,6 +144,7 @@ function analyze(
           ordinal: el.pluralType === 'ordinal',
           // `=0`, `=1` are exact matches, not CLDR categories.
           categories: Object.keys(el.options).filter((key) => !key.startsWith('=')),
+          options: el.options,
         })
         for (const option of Object.values(el.options)) analyze(option.value, info)
         break
@@ -122,10 +156,6 @@ function analyze(
   }
   return info
 }
-
-const problems: string[] = []
-const report = (locale: string, key: string, message: string) =>
-  problems.push(`${locale}: ${key} — ${message}`)
 
 /** Parse every string message of a locale; returns key -> ICU info. */
 function checkIcu(locale: string, leaves: Map<string, unknown>): Map<string, IcuInfo> {
@@ -146,7 +176,11 @@ function checkIcu(locale: string, leaves: Map<string, unknown>): Map<string, Icu
     const info = analyze(ast)
     result.set(key, info)
 
-    for (const { arg, ordinal, categories } of info.plurals) {
+    // The parser takes an extra } as text. Quoted '{braces}' are text on purpose.
+    const unquoted = value.replace(/''/g, '').replace(/'[{}<>#][^']*'?/g, '')
+    if (unquoted.split('}').length > unquoted.split('{').length) report(locale, key, 'extra closing brace }')
+
+    for (const { arg, ordinal, categories, options } of info.plurals) {
       const rules = new Intl.PluralRules(locale, { type: ordinal ? 'ordinal' : 'cardinal' })
       const allowed = rules.resolvedOptions().pluralCategories as string[]
       const kind = ordinal ? 'selectordinal' : 'plural'
@@ -159,12 +193,19 @@ function checkIcu(locale: string, leaves: Map<string, unknown>): Map<string, Icu
       if (specific.length > 0 && missing.length > 0) {
         report(locale, key, `{${arg}, ${kind}} is missing ${missing.join(', ')} (CLDR for ${locale}: ${allowed.join(', ')})`)
       }
+      if (!options.other || !printsNumber(options.other.value, arg)) continue
+      for (const category of specific.filter((c) => !printsNumber(options[c].value, arg))) {
+        const numbers = Array.from({ length: 200 }, (_, n) => n).filter((n) => !options[`=${n}`] && rules.select(n) === category)
+        if (numbers.length > 1) report(locale, key, `{${arg}, ${kind}} doesn't print the number in "${category}" (${numbers.slice(0, 3).join(', ')}, …)`)
+      }
     }
   }
   return result
 }
 
 const diff = (a: Iterable<string>, b: { has(x: string): boolean }) => [...a].filter((x) => !b.has(x))
+
+const languageOf = (locale: string) => new Intl.Locale(locale).language
 
 const source = loadLocale(SOURCE_LOCALE)
 const sourceIcu = checkIcu(SOURCE_LOCALE, source)
@@ -173,8 +214,11 @@ for (const locale of routing.locales) {
   if (locale === SOURCE_LOCALE) continue
   const target = loadLocale(locale)
 
+  // A regional variant of the source language (en-GB next to en) holds only the
+  // differences: loadMessages takes the rest from the source locale.
+  const isVariant = languageOf(locale) === languageOf(SOURCE_LOCALE)
   for (const key of source.keys()) {
-    if (!target.has(key)) report(locale, key, `missing (present in ${SOURCE_LOCALE})`)
+    if (!isVariant && !target.has(key)) report(locale, key, `missing (present in ${SOURCE_LOCALE})`)
   }
   for (const key of target.keys()) {
     if (!source.has(key)) report(locale, key, `extra (absent from ${SOURCE_LOCALE})`)
@@ -208,8 +252,8 @@ for (const locale of routing.locales) {
       }
     }
     for (const [arg, keys] of expected.selectKeys) {
-      const actualKeys = actual.selectKeys.get(arg)
-      if (!actualKeys) continue
+      // A plain {role} would print the value from code.
+      const actualKeys = actual.selectKeys.get(arg) ?? new Set<string>()
       for (const k of diff(keys, actualKeys)) report(locale, key, `{${arg}, select} is missing the "${k}" branch`)
     }
     for (const tag of diff(expected.tags, actual.tags)) report(locale, key, `missing tag <${tag}>`)

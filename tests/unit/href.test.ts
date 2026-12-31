@@ -9,7 +9,7 @@ describe('splitHref', () => {
   test('splits internal paths with a query or hash', () => {
     assert.deepEqual(splitHref('/about?tag=a&tag=b#team'), {
       pathname: '/about',
-      query: { tag: ['a', 'b'] },
+      query: 'tag=a&tag=b',
       hash: 'team',
     })
     assert.deepEqual(splitHref('/about#team'), { pathname: '/about', hash: 'team' })

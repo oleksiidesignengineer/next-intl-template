@@ -28,8 +28,8 @@ export default async function FormatsDemoPage() {
     [t('dateLong'), format.dateTime(SAMPLE_DATE, 'long')],
     [t('dateWithTime'), format.dateTime(SAMPLE_DATE, 'withTime')],
     [t('dateRange'), format.dateTimeRange(SAMPLE_DATE, SAMPLE_RANGE_END, 'short')],
-    // An explicit reference date keeps static output stable. Against `now`
-    // it would be frozen at build time on this statically rendered page.
+    // An explicit reference date: without it relativeTime() reads the current
+    // time, which fails the build while prerendering.
     [t('relative'), format.relativeTime(SAMPLE_DATE, SAMPLE_RANGE_END)],
     [t('number'), format.number(1234567.89)],
     [t('compact'), format.number(1234567.89, { notation: 'compact' })],
@@ -45,7 +45,7 @@ export default async function FormatsDemoPage() {
         <p className="text-gray-600">{t('intro')}</p>
       </header>
 
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-3">
+      <dl className="grid grid-cols-[minmax(0,auto)_1fr] gap-x-6 gap-y-3">
         {rows.map(([label, value]) => (
           <div key={label} className="contents">
             <dt className="text-gray-500">{label}</dt>
@@ -54,9 +54,9 @@ export default async function FormatsDemoPage() {
         ))}
         <dt className="text-gray-500">{t('live')}</dt>
         <dd>
-          {/* Reads the current time: with cacheComponents it must be inside
-              <Suspense>, so it streams instead of being frozen at build time. */}
-          <Suspense fallback={null}>
+          {/* The current time is rendered in the browser. The HTML gets the
+              fallback, an absolute date: it stays true and works without JS. */}
+          <Suspense fallback={format.dateTime(SAMPLE_DATE, 'long')}>
             <LiveRelativeTime date={SAMPLE_DATE} />
           </Suspense>
         </dd>

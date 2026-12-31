@@ -1,5 +1,5 @@
+import type { formats } from './shared/i18n/formats'
 import type messages from './shared/i18n/messages/en.json'
-import type { formats } from './shared/i18n/request'
 import type { routing } from './shared/i18n/routing'
 
 declare module 'next-intl' {
@@ -7,7 +7,7 @@ declare module 'next-intl' {
     Messages: typeof messages
     Locale: (typeof routing.locales)[number]
     // Makes named format strings ('short', 'currency', …) type-checked and
-    // autocompleted. `formats` is the single source of truth in request.ts.
+    // autocompleted. `formats` is the single source of truth in formats.ts.
     Formats: typeof formats
   }
 }

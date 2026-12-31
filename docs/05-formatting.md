@@ -1,23 +1,40 @@
 # Форматирование: даты, числа, списки, относительное время
 
-Всё форматирование в шаблоне идёт через `Intl` с конфигом из [src/shared/i18n/request.ts](../src/shared/i18n/request.ts). Там лежат три вещи, которые влияют на вывод: `formats` (именованные шаблоны), `timeZone` и `now`. Живой пример — `/demo/formats`: страница [src/app/[locale]/demo/formats/page.tsx](../src/app/[locale]/demo/formats/page.tsx) форматирует на сервере, а клиентский островок [LiveRelativeTime.tsx](../src/app/[locale]/demo/formats/_components/LiveRelativeTime.tsx) пересчитывает относительное время на клиенте.
+Всё форматирование в шаблоне идёт через `Intl` с конфигом из [src/shared/i18n/request.ts](../src/shared/i18n/request.ts). На вывод влияют `formats` (именованные шаблоны) и `timeZone`. Глобального `now` нет: с Cache Components текущее время нельзя прочитать при пререндере ([ниже](#относительное-время-и-now)). Живой пример — `/demo/formats`: страница [src/app/[locale]/demo/formats/page.tsx](../src/app/[locale]/demo/formats/page.tsx) форматирует на сервере, а клиентский островок [LiveRelativeTime.tsx](../src/app/[locale]/demo/formats/_components/LiveRelativeTime.tsx) пересчитывает относительное время в браузере.
 
 Главное правило: **форматируй на сервере**. На клиент уходит только то, что должно меняться без перезагрузки страницы.
+
+Выводы и замеры в главе сняты на Next.js 16.5.3, next-intl 4.17.5 и Node 26.
 
 ## `getFormatter` и `useFormatter`
 
 | API | Импорт | Где работает |
 |---|---|---|
-| `getFormatter()` | `next-intl/server` | async Server Components, `generateMetadata` |
+| `getFormatter()` | `next-intl/server` | async Server Components, `generateMetadata`, функции с `'use cache'` под `[locale]` |
 | `getFormatter({ locale })` | `next-intl/server` | там, где нет root params: Server Actions, Route Handlers, OG-картинки ([12-server-actions.md](./12-server-actions.md)) |
 | `useFormatter()` | `next-intl` | Client Components и не-async Server Components |
+| `createFormatter({ locale, timeZone, formats })` | `next-intl` | вне Next.js: cron, воркер очереди, тест. Из `request.ts` ничего не берёт, всё передаёшь сам |
 
-Оба API читают один и тот же конфиг: `locale`, `timeZone`, `formats`, `now`. Client Components получают его от `NextIntlClientProvider`, который [layout](../src/app/[locale]/layout.tsx) рендерит через `<ClientMessages namespaces={['error']}>`. Провайдер рендерится из Server Component и сериализует клиенту `formats`, `timeZone` и `now` независимо от `messages`. Поэтому островку, который только форматирует (как `LiveRelativeTime`), обёртка `<ClientMessages>` не нужна: она отвечает лишь за переводы ([03-translations.md](./03-translations.md)).
+`getFormatter` и `useFormatter` читают один и тот же конфиг: `locale`, `timeZone`, `formats`. Client Components получают его от `NextIntlClientProvider`, который [layout](../src/app/[locale]/layout.tsx) рендерит через `<ClientMessages namespaces={['error']}>`. Провайдер рендерится из Server Component и сериализует клиенту `formats` и `timeZone` независимо от `messages`. Поэтому островку, который только форматирует (как `LiveRelativeTime`), обёртка `<ClientMessages>` не нужна: она отвечает лишь за переводы ([03-translations.md](./03-translations.md)).
 
 Почему по умолчанию на сервере:
 
 - **Нет JS.** Готовая строка приходит в HTML, клиенту ничего не нужно считать.
-- **Одна ICU.** На сервере строку один раз считает ICU из Node. Клиентский компонент при гидрации форматирует ту же дату заново, уже движком браузера. Если данные CLDR или их обработка в движках различаются, текст разойдётся, и React выдаст hydration error. Это не теория: `format.dateTimeRange(SAMPLE_DATE, SAMPLE_RANGE_END, 'short')` в Node 24 даёт «Mar 15 – 22, 2026» с U+2009 вокруг тире, а Chromium, Firefox и WebKit выдают ту же строку с обычными пробелами. Тот же вызов в клиентском островке на production-сборке дал React error #418 (hydration mismatch) во всех трёх браузерах. По той же причине `LangSwitcher` получает названия языков пропами с сервера ([06-navigation.md](./06-navigation.md)).
+- **Одна ICU.** На сервере строку один раз считает ICU из Node. Клиентский компонент при гидрации форматирует ту же дату заново, уже движком браузера. Если данные CLDR или их обработка в движках различаются, текст разойдётся, и React выдаст hydration error.
+
+Второе — не теория. Островок с `useFormatter` на production-сборке в Chromium 161, Firefox 162 и WebKit 27.2 (движок Safari); в каждой строке таблицы — React error #418 (hydration mismatch):
+
+| Вызов | HTML с сервера | Где расходится |
+|---|---|---|
+| `dateTime(date, 'short')`, ru | 15 мар. 2026 г. | WebKit: «15 марта 2026 г.» |
+| `dateTime(date, { day, month: 'short', hour, minute })`, en и ru | Mar 15, 8:30 PM; 15 мар., 20:30 | WebKit: «Mar 15 at 8:30 PM»; «15 марта, 20:30» |
+| `dateTime(date, { hour: 'numeric', minute: '2-digit' })` до 10:00, ru и uk | 8:05 | Firefox: «08:05» |
+| `dateTimeRange(…, 'short')`, en и ru | Mar 15 – 22, 2026 (U+2009 вокруг тире); 15—22 мар. 2026 г. | Chromium, Firefox и WebKit |
+| `number(99.95, { style: 'currency', currency: 'UAH' })`, ru и uk | 99,95 ₴ | Chromium: «99,95 грн.» в ru, «99,95 грн» в uk |
+| `displayName('uk', { type: 'language' })`, ru и uk | украинский; українська | WebKit: с заглавной буквы |
+| `displayName('US', { type: 'region' })`, ru | Соединенные Штаты | WebKit: «Соединенные Штаты Америки» |
+
+Форматы `long` и `withTime`, `timeStyle: 'short'`, EUR, USD, проценты, компактные числа, списки и `relativeTime` совпали в трёх движках и трёх локалях. Но список держится на версиях ICU, а не на стандарте. Поэтому даты, цены и названия форматируй в Server Component и передавай островку готовой строкой. Так `LangSwitcher` получает названия языков ([06-navigation.md](./06-navigation.md)).
 
 Из демо-страницы:
 
@@ -42,7 +59,22 @@
 | `format.list(items, format?, overrides?)` | `Intl.ListFormat` |
 | `format.displayName(code, format, overrides?)` | `Intl.DisplayNames` (второй аргумент обязателен) |
 
-Второй аргумент — либо имя глобального формата, либо объект опций. Третий (`overrides`) дописывает опции поверх именованного формата:
+`format.list` принимает и React-элементы, например ссылки. Разделители и союз берутся из локали, у каждого элемента нужен `key`:
+
+```tsx
+// Example: "Аня, Борис и Вера" in ru, "Аня, Борис, and Вера" in en; every name is a link
+<p>
+  {format.list(
+    authors.map((author) => (
+      <Link key={author.slug} href={`/authors/${author.slug}`}>
+        {author.name}
+      </Link>
+    ))
+  )}
+</p>
+```
+
+Аргумент `format` — либо имя глобального формата, либо объект опций. `overrides` дописывает опции поверх именованного формата:
 
 ```ts
 // Example: a named format plus one overridden option
@@ -56,14 +88,9 @@ export const formats = {
   dateTime: {
     short: { day: 'numeric', month: 'short', year: 'numeric' },
     long: { day: 'numeric', month: 'long', year: 'numeric' },
-    withTime: {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      // 'numeric', not '2-digit': "8:30 PM" in en, "20:30" in ru/uk.
-      hour: 'numeric',
-      minute: '2-digit',
-    },
+    // The styles of the locale: "8:05 PM" in en, "08:05" in ru/uk. With hour:
+    // 'numeric' Node writes "8:05" there and Firefox "08:05": a hydration error.
+    withTime: { dateStyle: 'long', timeStyle: 'short' },
   },
   number: {
     currency: { style: 'currency', currency: 'EUR' },
@@ -72,19 +99,7 @@ export const formats = {
 } satisfies Formats
 ```
 
-Объект экспортируется из [request.ts](../src/shared/i18n/request.ts) и передаётся в конфиг (`formats,` в `return` у `getRequestConfig`). Его тип подключён в [src/global.d.ts](../src/global.d.ts):
-
-```ts
-declare module 'next-intl' {
-  interface AppConfig {
-    Messages: typeof messages
-    Locale: (typeof routing.locales)[number]
-    // Makes named format strings ('short', 'currency', …) type-checked and
-    // autocompleted. `formats` is the single source of truth in request.ts.
-    Formats: typeof formats
-  }
-}
-```
+Объект лежит в [formats.ts](../src/shared/i18n/formats.ts), а [request.ts](../src/shared/i18n/request.ts) передаёт его в конфиг (`formats,` в `return` у `getRequestConfig`). Его тип подключён в [src/global.d.ts](../src/global.d.ts) строкой `Formats: typeof formats` ([01-setup.md](./01-setup.md#6-srcglobaldts)).
 
 Что это даёт:
 
@@ -92,22 +107,15 @@ declare module 'next-intl' {
 - **Проверка имён.** `format.number(x, 'currancy')` не компилируется (TS2769), в ошибке перечислены допустимые `"currency" | "percent"`. Без augment `Formats` имена типизированы как `string`, и опечатка всплывёт только в рантайме: `MISSING_FORMAT` в `onError`, а вместо результата получишь `String(value)`.
 - **Проверка опций.** `satisfies Formats` ловит опечатки внутри шаблонов: `stlye: 'currency'` даёт TS2561. При этом литеральные имена форматов сохраняются, так что `as const` не нужен. Если написать просто `as const`, опечатки в опциях проходят молча.
 
+Файл отдельный, потому что `request.ts` работает только внутри Next.js: он импортирует `next/root-params`. В письмо, cron и воркер те же `formats` и `TIME_ZONE` передаются явно ([03-translations.md](./03-translations.md#переводы-вне-nextjs)).
+
 Кроме `dateTime` и `number`, тип `Formats` допускает `list` и `displayName`. Их можно вызывать через `format.list(items, 'name')` и `format.displayName(code, 'name')`, но в ICU-сообщениях они недоступны.
 
 ### Имена `short`, `long`, `currency`, `percent` перекрывают стили ICU
 
-В `format.*` имя просто ссылается на глобальный формат. В аргументах сообщений глобальный формат с именем встроенного ICU-стиля накладывается на этот стиль по полям: его опции перекрывают одноимённые опции стиля, а остальные опции стиля остаются. Поэтому `long: { year: 'numeric' }` не сократит `{d, date, long}` до года: вывод останется «March 15, 2026». Это штатный приём из документации next-intl (в её примере `{orderDate, date, short}` ссылается на глобальный `short`), но о нём легко забыть. Замер на `en`, `SAMPLE_DATE` из демо:
+В `format.*` имя просто ссылается на глобальный формат. В аргументах сообщений глобальный формат с именем встроенного ICU-стиля накладывается на этот стиль. Поэтому с форматами шаблона `{d, date, short}` в en даёт «Mar 15, 2026», а не «3/15/26». `dateTime`-форматы действуют и на `date`, и на `time`: `{d, time, short}` выводит дату вместе со временем. Таблица и правила наложения — в [04-icu-messages.md](./04-icu-messages.md#глобальные-форматы-перекрывают-встроенные-стили).
 
-| Сообщение | С `formats` шаблона | Без глобальных `formats` |
-|---|---|---|
-| `{d, date, short}` | Mar 15, 2026 | 3/15/26 |
-| `{d, date, long}` | March 15, 2026 | March 15, 2026 |
-| `{d, time, short}` | Mar 15, 2026, 8:30 PM | 8:30 PM |
-| `{p, number, percent}` при 0.8723 | 87.2% | 87% |
-
-Обрати внимание на третью строку. Глобальные `dateTime`-форматы подставляются и в `date`, и в `time`, поэтому `{d, time, short}` с датовым `short` выводит дату вместе со временем.
-
-Отсюда раскладка шаблона: `short` и `long` содержат только дату, время вынесено в отдельный `withTime`. Сообщение `blog.publishedOn` (`"Published on {date, date, long}"`) поэтому выводит «Published on May 10, 2026» без времени. Будь в `long` часы, они попали бы в каждую дату публикации. Синтаксис ICU и скелетоны (`{count, number, ::compact-short}`) разобраны в [04-icu-messages.md](./04-icu-messages.md).
+Отсюда раскладка шаблона: `short` и `long` содержат только дату, время вынесено в отдельный `withTime`. Сообщение `blog.publishedOn` (`"Published on {date, date, long}"`) поэтому выводит «Published on May 10, 2026» без времени. Будь в `long` часы, они попали бы в каждую дату публикации.
 
 ### Валюта
 
@@ -119,7 +127,7 @@ declare module 'next-intl' {
 | ru | 99,95 € | 99,95 € |
 | uk | 99,95 EUR | 99,95 € |
 
-В украинских данных CLDR у евро нет символа для стиля `symbol`, поэтому «99,95 EUR» — правильный вывод, а не баг. Нужен везде знак — добавь `currencyDisplay: 'narrowSymbol'`. С гривной обратная картина: `{ currency: 'UAH' }` даёт «99,95 ₴» в uk и ru, но «UAH 99.95» в en.
+В украинских данных CLDR у евро нет символа для стиля `symbol`, поэтому «99,95 EUR» — правильный вывод, а не баг. Нужен везде знак — добавь `currencyDisplay: 'narrowSymbol'`. С гривной обратная картина: на сервере `{ currency: 'UAH' }` даёт «99,95 ₴» в uk и ru, но «UAH 99.95» в en. Chromium вместо «₴» пишет «грн», так что цену в гривнах форматируй только на сервере.
 
 Валюта — бизнес-данные, а не свойство локали. Форматтер ничего не конвертирует, он только рисует сумму. Если цены хранятся в разных валютах, передавай валюту вместе с суммой при вызове:
 
@@ -132,14 +140,14 @@ format.number(price.amount, 'currency', { currency: price.currency })
 
 ## Реальный вывод `/demo/formats`
 
-Значения сняты с production-сборки шаблона. `SAMPLE_DATE = 2026-03-15T18:30:00Z`, `SAMPLE_RANGE_END = 2026-03-22T18:30:00Z`, пояс `Europe/Kyiv`, поэтому в выводе 20:30.
+Значения сняты с production-сборки шаблона. `SAMPLE_DATE = 2026-03-15T18:30:00Z`, `SAMPLE_RANGE_END = 2026-03-22T18:30:00Z`, пояс `Europe/Kyiv`, поэтому в выводе 20:30. На Node 24 отличается только строка `dateTimeRange`.
 
 | Вызов | en | ru | uk |
 |---|---|---|---|
 | `dateTime(SAMPLE_DATE, 'short')` | Mar 15, 2026 | 15 мар. 2026 г. | 15 бер. 2026 р. |
 | `dateTime(SAMPLE_DATE, 'long')` | March 15, 2026 | 15 марта 2026 г. | 15 березня 2026 р. |
 | `dateTime(SAMPLE_DATE, 'withTime')` | March 15, 2026 at 8:30 PM | 15 марта 2026 г. в 20:30 | 15 березня 2026 р. о 20:30 |
-| `dateTimeRange(SAMPLE_DATE, SAMPLE_RANGE_END, 'short')` | Mar 15 – 22, 2026 | 15–22 мар. 2026 г. | 15–22 бер. 2026 р. |
+| `dateTimeRange(SAMPLE_DATE, SAMPLE_RANGE_END, 'short')` | Mar 15 – 22, 2026 | 15—22 мар. 2026 г. | 15–22 бер. 2026 р. |
 | `relativeTime(SAMPLE_DATE, SAMPLE_RANGE_END)` | 1 week ago | 1 неделю назад | 1 тиждень тому |
 | `number(1234567.89)` | 1,234,567.89 | 1 234 567,89 | 1 234 567,89 |
 | `number(1234567.89, { notation: 'compact' })` | 1.2M | 1,2 млн | 1,2 млн |
@@ -149,9 +157,9 @@ format.number(price.amount, 'currency', { currency: price.currency })
 
 На что обратить внимание:
 
-- **`hour: 'numeric'`** в `withTime` даёт в en «8:30 PM». С `hour: '2-digit'` было бы «08:30 PM». В ru и uk в обоих случаях будет 20:30.
-- **Пробелы.** Часть пробелов в выводе — не U+0020. Разделитель тысяч в ru и uk, пробел перед «€»/«EUR» и перед «%» в ru — U+00A0 (неразрывный). В выводе `dateTimeRange` Node ставит U+2009 вокруг тире в en и U+202F перед «г.»/«р.» в ru/uk, а также перед AM/PM. В `format.dateTime` перед AM/PM у Node обычный пробел (`withTime` выше). Playwright в `getByText`/`toHaveText` нормализует пробелы, поэтому e2e ищет `'99,95 EUR'` с обычным пробелом и проходит. А вот `===` в unit-тесте или сравнение снапшотов на этом упадёт.
-- **Версия ICU.** Вывод зависит от ICU/CLDR рантайма (Node на сервере и при сборке, браузер у клиента). После обновления Node строки могут поменяться, а тесты с точными строками — покраснеть.
+- **`timeStyle: 'short'`** в `withTime` берёт запись времени из CLDR: «8:30 PM» в en, «20:30» и «08:05» в ru и uk. С `hour: 'numeric'` утреннее время в ru и uk теряет ноль («8:05»), а Firefox его оставляет, и островок с таким форматом ломает гидрацию. `dateStyle` и `timeStyle` нельзя смешивать с полями вроде `hour` или `month`, в том числе через `overrides`: `Intl` бросит `TypeError`. `timeZone` дописывать можно.
+- **Пробелы.** Часть пробелов в выводе — не U+0020. Разделитель тысяч в ru и uk, пробел перед «€»/«EUR» и перед «%» в ru — U+00A0 (неразрывный). В `dateTimeRange` Node ставит U+2009 вокруг тире в en. Node 24 вдобавок ставит U+202F перед «г.»/«р.» и перед AM/PM, а Node 26 — обычный пробел. Playwright в `getByText`/`toHaveText` нормализует пробелы, поэтому e2e ищет `'99,95 EUR'` с обычным пробелом и проходит. А вот `===` в unit-тесте или сравнение снапшотов на этом упадёт.
+- **Версия ICU.** Вывод зависит от ICU рантайма. Node 26 (ICU 79) разделяет ru-диапазон длинным тире, «15—22 мар.», Node 24 (ICU 78) — коротким, «15–22 мар.». Держи одну мажорную версию Node локально, в CI и в проде. После обновления тесты с точными строками могут покраснеть.
 
 ## `dateTimeRange`
 
@@ -161,69 +169,124 @@ format.number(price.amount, 'currency', { currency: price.currency })
 // Example: same-day event, start 2026-03-20T07:00:00Z, end 2026-03-20T15:00:00Z, Europe/Kyiv
 format.dateTimeRange(start, end, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 // en: "Mar 20, 9:00 AM – 5:00 PM"
-// ru: "20 мар., 09:00–17:00"
+// ru: "20 мар., 09:00—17:00" on Node 26, "20 мар., 09:00–17:00" on Node 24
 ```
 
-В en диапазон выводит «9:00», а не «09:00», несмотря на `hour: '2-digit'`, хотя `format.dateTime` с теми же опциями даёт «Mar 20, 09:00 AM». Этот диапазон одинаков в Node, Chromium, Firefox и WebKit, а остальное расходится: WebKit пишет тот же `dateTime` как «Mar 20 at 09:00 AM», а ru-диапазон из демо — как «15—22 марта 2026 г.» (длинное тире, полный месяц). Точные строки диапазонов в тестах не фиксируй.
+В en диапазон выводит «9:00», а не «09:00», несмотря на `hour: '2-digit'`, хотя `format.dateTime` с теми же опциями даёт «Mar 20, 09:00 AM». Между движками диапазоны расходятся. В en Node ставит вокруг тире тонкие пробелы, браузеры — обычные. В ru Chromium и Firefox пишут «20 мар., 09:00–17:00», а WebKit — «20 марта, 09:00—17:00». Точные строки диапазонов в тестах не фиксируй и не форматируй диапазон в клиентском островке.
 
 `dateTimeRange` принимает те же именованные `dateTime`-форматы и `overrides`, что и `dateTime`.
+
+## Сортировка и поиск
+
+`Array.prototype.sort()` без компаратора сравнивает коды символов, а не буквы алфавита. Для ru и uk это видно сразу:
+
+| | `.sort()` | `Intl.Collator` |
+|---|---|---|
+| ru | Ель, ель, жук, яблоко, ёлка | ёлка, ель, Ель, жук, яблоко |
+| uk | гора, дім, яма, ящик, єнот, івент, їжак, ґанок | гора, ґанок, дім, єнот, івент, їжак, яма, ящик |
+
+В next-intl API для этого нет, бери `Intl.Collator` с локалью страницы:
+
+```ts
+// Example: sort by the alphabet of the language, "файл 2" before "файл 10"
+const collator = new Intl.Collator(await getLocale(), { numeric: true })
+const sorted = items.toSorted((a, b) => collator.compare(a.name, b.name))
+```
+
+Для поля поиска или фильтра нужен Collator, который не различает регистр и диакритику: `ёлка` находится по `елка`. Подстроку он не ищет, поэтому окно двигаешь сам:
+
+```ts
+// Example: substring search for a filter box: ignores case and accents of the language
+export function createSearch(locale: string) {
+  const collator = new Intl.Collator(locale, { usage: 'search', sensitivity: 'base' })
+  return (text: string, query: string) => {
+    const [haystack, needle] = [text.normalize('NFC'), query.normalize('NFC')]
+    for (let i = 0; i + needle.length <= haystack.length; i++) {
+      if (collator.compare(haystack.slice(i, i + needle.length), needle) === 0) return true
+    }
+    return false
+  }
+}
+```
+
+- **`sensitivity: 'base'` — только для поиска.** В uk он считает равными `ї` и `і`, `г` и `ґ`, а это разные буквы. Для проверки уникальности и дедупликации не годится. При этом `й` и `и` в ru, `Ä` и `A` в de он различает.
+- **Регистр тоже зависит от языка.** `'IĞDIR'.toLowerCase()` даёт `iğdir`, а `toLocaleLowerCase('tr')` — `ığdır`.
+- **База данных сортирует по своей collation.** Если список приходит постранично, порядок задавай в запросе.
+- **Языки без пробелов.** `split(' ')` видит в «東京都に住んでいます» один кусок, `new Intl.Segmenter('ja', { granularity: 'word' })` — семь.
 
 ## Относительное время и `now`
 
 `format.relativeTime(date, now)` всегда считает разницу от опорной точки `now`. Единица выбирается автоматически: до минуты — секунды, до часа — минуты, дальше часы, дни, недели, месяцы, годы. Значение округляется. Зафиксировать единицу можно так:
 
 ```ts
-// Example: always "N days ago" on a blog index; publishedAt is an ISO string
+// Example: always "N days ago"; publishedAt is an ISO string
 format.relativeTime(new Date(post.publishedAt), { now, unit: 'day' })
 ```
 
 `relativeTime` принимает `Date | number`. Строку ISO сначала оберни в `new Date(...)`, иначе получишь ошибку типов.
 
-Если `now` не передан, берётся глобальный `now` из `request.ts`. Без глобального `now` поведение различается: на сервере next-intl молча подставит `new Date()` момента рендера, а на клиенте вызовет `onError` с `ENVIRONMENT_FALLBACK` (по умолчанию это `console.error`) и тоже возьмёт текущее время.
+### На сервере: опорная дата обязательна
 
-### `now: new Date()` в `request.ts` — на SSG это время сборки
+Страницы шаблона пререндерятся, а с Cache Components прочитать при пререндере текущее время нельзя. Сборка останавливается с ошибкой «Next.js encountered the unstable value `new Date()` while prerendering». Так падают `format.relativeTime(date)` без второго аргумента, `await getNow()` и `now: new Date()` в `request.ts` — последнее роняет сразу все страницы. Рабочих вариантов четыре:
 
-```ts
-    timeZone: 'Europe/Kyiv',
-    // A shared `now` keeps server-rendered relative times and the client's
-    // useNow() consistent during hydration. On statically rendered pages it is
-    // the time of the build — useNow({ updateInterval }) refreshes it.
-    // Remove it when enabling `cacheComponents`: new Date() during prerender
-    // fails the build there. The other steps of that switch are listed in
-    // docs/02-app-router.md (Cache Components).
-    now: new Date(),
-```
+| Что нужно | Как | Результат |
+|---|---|---|
+| Дата публикации, события | абсолютная дата: `format.dateTime`, `{date, date, long}` | не устаревает, полностью статично |
+| Разница между двумя известными датами | второй аргумент | статично |
+| «2 дня назад» без JS | функция с `'use cache'` и `cacheLife` | статично, пересчитывается по расписанию |
+| Точное время на момент запроса | `await io()` под `<Suspense>` | страница `◐`, кусок стримится на каждый запрос |
 
-Все страницы под `[locale]`, кроме catch-all `[...rest]` (он только вызывает `notFound()`), пререндерятся при сборке ([02-app-router.md](./02-app-router.md)), так что `new Date()` вычисляется в момент пререндера каждой страницы. Это значение вшивается в HTML и в RSC-payload, например `"now":"$D2026-10-29T13:57:56.461Z"` в `.next/server/app/en/demo/formats.rsc` (в `formats.html` то же значение с экранированными кавычками), и не меняется до следующей сборки (или ревалидации, если включишь ISR). Это **не** момент запроса.
-
-Отсюда первое правило: **на статической странице не считай относительное время на сервере от `now`**. `format.relativeTime(date)` в Server Component покажет «3 days ago» относительно сборки и будет показывать это неделями. Поэтому демо передаёт явную опорную дату:
+Демо передаёт опорную дату явно:
 
 ```tsx
-    // An explicit reference date keeps static output stable. Against `now`
-    // it would be frozen at build time on this statically rendered page.
     [t('relative'), format.relativeTime(SAMPLE_DATE, SAMPLE_RANGE_END)],
 ```
 
-Для дат публикаций и подобного показывай абсолютную дату (`format.dateTime`, `{date, date, long}`): на SSG она не устаревает.
+Внутри `'use cache'` текущее время читать можно: оно кешируется вместе с результатом.
 
-Зачем тогда `now` вообще нужен — ради гидрации клиентских островков. Начальное значение `useNow()` в use-intl — `useState(globalNow || getNow())`. С глобальным `now` и пререндер, и гидрация в браузере стартуют с одного и того же `Date`, поэтому текст совпадает. Без него пререндер возьмёт время сборки, а браузер — текущее время. Любая строка, которая зависит от `now`, разойдётся при гидрации, как только разница во времени изменит вывод.
+```tsx
+// Example: "2 days ago" on a static page, recalculated every hour
+import { cacheLife } from 'next/cache'
+import { getFormatter } from 'next-intl/server'
 
-`now` нужно убрать, если включаешь Cache Components: там `new Date()` во время пререндера валит сборку. Что ещё меняется в этом режиме, описано в [02-app-router.md](./02-app-router.md).
+async function PublishedAgo({ date }: { date: Date }) {
+  'use cache'
+  cacheLife('hours')
+  const format = await getFormatter()
+  return <time dateTime={date.toISOString()}>{format.relativeTime(date)}</time>
+}
+```
 
-### `useNow` и живое обновление
+Страница остаётся статической (`○`), а в ответе стоит `Cache-Control: s-maxage=3600, stale-while-revalidate=82800`. Локаль внутри `'use cache'` верная, она входит в ключ кеша. Для дней, недель и месяцев это лучший вариант: текст есть в HTML и не требует JS.
+
+Если время нужно на каждый запрос, поставь перед чтением `await io()` из `next/cache`:
+
+```tsx
+// Example: rendered per request; the parent wraps it in <Suspense fallback={…}>
+import { io } from 'next/cache'
+import { getFormatter } from 'next-intl/server'
+
+async function Ago({ date }: { date: Date }) {
+  await io()
+  const format = await getFormatter()
+  return <p>{format.relativeTime(date)}</p>
+}
+```
+
+### Живое время: `useNow` в клиентском островке
 
 | Вызов | Что возвращает |
 |---|---|
-| `useNow()` | глобальный `now` (стабилен между рендерами) |
-| `useNow({ updateInterval: 1000 })` | сначала глобальный `now`, затем каждые `updateInterval` мс — текущее время браузера (только в Client Components) |
-| `await getNow()` | глобальный `now` на сервере, без него — `new Date()` момента рендера |
+| `useNow()` | время первого рендера, между рендерами не меняется |
+| `useNow({ updateInterval: 1000 })` | сначала то же, затем каждые `updateInterval` мс — текущее время. Только в Client Components: в Server Component опция игнорируется, а next-intl пишет об этом в `console.error` |
 
-В Server Component `updateInterval` игнорируется, а next-intl пишет об этом в `console.error`. Тикающему времени место только в клиентском островке.
+Если провайдеру или `request.ts` задан `now`, отсчёт начинается с него. Это удобно в тестах компонентов: `<NextIntlClientProvider now={new Date('2026-03-22T18:30:00Z')}>`.
 
 Островок из демо:
 
 ```tsx
 export function LiveRelativeTime({ date }: { date: Date }) {
+  use(browser())
   const format = useFormatter()
   const now = useNow({ updateInterval: 1000 })
 
@@ -231,34 +294,45 @@ export function LiveRelativeTime({ date }: { date: Date }) {
 }
 ```
 
-Страница передаёт фиксированную дату (`<LiveRelativeTime date={SAMPLE_DATE} />`) и оборачивает островок в `<Suspense fallback={null}>`. `Suspense` — задел под Cache Components: в этом режиме клиентский компонент, который читает текущее время, должен лежать внутри `<Suspense>`.
+`use(browser())` (`use` из `react`, `browser` из `react-dom`) приостанавливает рендер на сервере. В HTML остаётся `fallback` ближайшего `<Suspense>`, а текст рисует уже браузер по своим часам. Расхождения гидрации нет, и первое значение сразу актуальное, даже если страницу собрали месяц назад. `<Suspense>` обязателен, без него сборка падает: «client rendering was requested outside a Suspense boundary».
 
-Так и строится живое «N минут назад» до даты из данных (`format.relativeTime(comment.createdAt, now)`). Первый кадр совпадает с HTML, потому что сервер и клиент считают от одного глобального `now`. С первым тиком интервала значение становится актуальным. На production-сборке шаблона в HTML приходит «7 months ago», и гидрация проходит без ошибок.
+В `fallback` — абсолютная дата: она не устаревает, и её увидят поисковик и посетитель без JS.
 
-> **Грабли: первый кадр `useNow` на статической странице — это время сборки.** Первое значение `useNow({ updateInterval })` — глобальный `now`, то есть момент сборки. Реальное время приходит только с первым тиком интервала. При интервале 10–60 секунд устаревшее значение висит всё это время. Поэтому не фиксируй точку отсчёта через `useState(now)`, чтобы показать «время с момента открытия страницы»: на SSG это момент **сборки**. Замер на production-сборке: страница собрана в 14:25:32 UTC, открыта в 14:26:00. Островок с `useState(now)` сначала показал «now», а с первым тиком интервала — «28 seconds ago», и дальше счёт шёл от сборки. Если нужно именно «время с момента открытия», точку отсчёта и текущее время бери из часов браузера уже после гидрации, а первый кадр рендери нейтральным плейсхолдером.
+```tsx
+// The static HTML has "March 15, 2026", the browser turns it into "10 months ago"
+<Suspense fallback={format.dateTime(SAMPLE_DATE, 'long')}>
+  <LiveRelativeTime date={SAMPLE_DATE} />
+</Suspense>
+```
+
+> **Грабли: одного `<Suspense>` мало.** На полностью статической странице островок без `use(browser())` тоже работает: при пререндере Next.js его пропускает. Но достаточно одного куска с `cookies()` или `io()` где угодно на странице, даже в соседнем `<Suspense>`, и островок рендерит ещё и сервер. В HTML придёт «5 секунд назад», а браузер при гидрации насчитает уже больше — React error #418 во всех трёх движках. С `use(browser())` островок одинаково работает на любой странице.
+
+**Если в твоём проекте Cache Components выключены,** `new Date()` при пререндере ошибки не даёт, но на статической странице это время **сборки**. `relativeTime(date)` в Server Component застынет на нём до следующего деплоя. Островка из демо это не касается: его рисует только браузер.
 
 ## Часовой пояс
 
 ```ts
-    timeZone: 'Europe/Kyiv',
+export const TIME_ZONE = 'Europe/Kyiv'
 ```
+
+Константа лежит в [formats.ts](../src/shared/i18n/formats.ts): страницы получают её через `request.ts`, письма — напрямую.
 
 Пояс применяется к `format.dateTime`/`dateTimeRange` и ко всем аргументам `{x, date, …}`/`{x, time, …}` в сообщениях, включая скелетоны. Например, `2026-03-15T23:30:00Z` в `{d, date, long}` (ru) при `Europe/Kyiv` даёт «16 марта 2026 г.», а при UTC — «15 марта 2026 г.».
 
-**Почему задан явно.** Без него next-intl на сервере берёт `Intl.DateTimeFormat().resolvedOptions().timeZone` процесса: на SSG это пояс машины сборки (в CI это часто UTC), при динамическом рендере — пояс сервера. Клиент при этом получает тот же пояс от провайдера, отрендеренного Server Component, так что hydration mismatch не будет. Проблема в другом: вывод зависит от окружения. `SAMPLE_DATE` в формате `withTime` при `Europe/Kyiv` даёт «March 15, 2026 at 8:30 PM», а при UTC — «6:30 PM». Локальная сборка и сборка в CI выдадут разный HTML.
+**Почему задан явно.** Без него next-intl на сервере берёт `Intl.DateTimeFormat().resolvedOptions().timeZone` процесса: на статической странице это пояс машины сборки (в CI это часто UTC), при рендере на запрос — пояс сервера. Клиент получает тот же пояс от провайдера, так что hydration mismatch не будет. Проблема в другом: вывод зависит от окружения. `SAMPLE_DATE` в формате `withTime` при `Europe/Kyiv` даёт «March 15, 2026 at 8:30 PM», а при UTC — «6:30 PM». Локальная сборка и сборка в CI выдадут разный HTML.
 
-У use-intl есть предупреждения `ENVIRONMENT_FALLBACK` про пояс: «There is no `timeZone` configured, this can lead to markup mismatches…» из `useTranslations` при серверном рендере и «The `timeZone` parameter wasn't provided…» из форматтера. Оба срабатывают, только когда в контексте нет `timeZone`. Так бывает, если провайдер рендерится **не** из Server Component и пояс ему не передан. В этом шаблоне такого провайдера нет.
+Провайдеру, который рендерится **не** из Server Component (тест компонента, Storybook), передай `timeZone` сам. Иначе next-intl предупредит через `onError` с кодом `ENVIRONMENT_FALLBACK`.
 
 Фиксированный пояс — продуктовое решение: все посетители, включая en, видят время по Киеву. Варианты:
 
 - **Пояс места события.** Для расписаний и мероприятий обычно правильно показывать время там, где событие проходит, и подписывать пояс: `{ day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }` даёт «Mar 15, 8:30 PM GMT+2».
-- **Пояс по локали** (`timeZone: locale === 'uk' ? 'Europe/Kyiv' : 'UTC'`). SSG сохраняется, потому что локаль известна при пререндере. Но язык ≠ пояс: русскоязычные пользователи живут в десятке поясов.
-- **Пояс пользователя на сервере.** Клиент пишет cookie, `request.ts` её читает:
+- **Пояс по локали** (`timeZone: locale === 'uk' ? 'Europe/Kyiv' : 'UTC'` в `request.ts`). Страницы остаются статическими, потому что локаль известна при пререндере. Но язык ≠ пояс: русскоязычные пользователи живут в десятке поясов.
+- **Пояс пользователя на сервере.** Клиент пишет пояс в cookie (`` document.cookie = `tz=${Intl.DateTimeFormat().resolvedOptions().timeZone}; path=/; SameSite=Lax` ``), а сервер читает её в маленьком компоненте под `<Suspense>`:
 
-  ```ts
+  ```tsx
   // Example — NOT in the template: per-user time zone from a cookie.
-  // cookies() is a request-time API: EVERY page under [locale] becomes dynamic.
   import { cookies } from 'next/headers'
+  import { getFormatter } from 'next-intl/server'
 
   function isTimeZone(value: string | undefined): value is string {
     if (!value) return false
@@ -270,14 +344,22 @@ export function LiveRelativeTime({ date }: { date: Date }) {
     }
   }
 
-  // inside getRequestConfig:
-  const tz = (await cookies()).get('tz')?.value
-  // ...
-  timeZone: isTimeZone(tz) ? tz : 'Europe/Kyiv',
+  // The parent wraps it in <Suspense fallback={…}>: the rest of the page stays static.
+  export async function UserTime({ date }: { date: Date }) {
+    const format = await getFormatter()
+    const tz = (await cookies()).get('tz')?.value
+    return (
+      <time dateTime={date.toISOString()}>
+        {format.dateTime(date, 'withTime', isTimeZone(tz) ? { timeZone: tz } : undefined)}
+      </time>
+    )
+  }
   ```
 
-  Цена большая: `cookies()` в `getRequestConfig` вызывается при рендере каждой страницы, и весь сайт уходит из статического рендера в динамический (Next.js docs, `cookies`: «Using it in a layout or page will opt a route into dynamic rendering»). На копии шаблона с этим кодом `next build` пометил `ƒ` все маршруты под `[locale]`, включая OG-картинки. При первом визите cookie ещё нет, так что сработает fallback. Значение валидируй: битый пояс в `Intl` бросает `RangeError`.
-- **Пояс пользователя на клиенте, SSG сохраняется.** Нужное время форматируешь в маленьком островке после гидрации:
+  Проверено: с `tz=America/New_York` приходит «2:30 PM», без cookie и с битым значением — «8:30 PM» по глобальному поясу. Значение валидируй: неизвестный пояс в `Intl` бросает `RangeError`. Цена — страница становится `◐`: оболочка статическая, время стримится на каждый запрос, а ответ уходит с `Cache-Control: private, no-cache, no-store`, то есть CDN его не кеширует.
+
+  Не читай cookie в `getRequestConfig`, хотя документация next-intl это и предлагает. Конфиг нужен каждой странице вне `<Suspense>`, и сборка падает: «Next.js encountered uncached or runtime data during prerendering». Без Cache Components сборка пройдёт, но динамическими (`ƒ`) станут все страницы под `[locale]`.
+- **Пояс пользователя на клиенте.** Страница остаётся статической и кешируемой. Время форматирует островок после гидрации:
 
   ```tsx
   'use client'
@@ -298,15 +380,16 @@ export function LiveRelativeTime({ date }: { date: Date }) {
   }
   ```
 
-  `timeZone: undefined` в `overrides` означает «взять глобальный». Минус варианта — один кадр со временем по `Europe/Kyiv`. Если это мешает, рендери плейсхолдер, пока пояс не известен.
+  `timeZone: undefined` в `overrides` означает «взять глобальный». `<Suspense>` здесь не нужен: текущее время островок не читает. Проверено в Chromium, Firefox и WebKit в поясе `America/New_York`, ошибок гидрации нет. Два ограничения. Один кадр время показано по `Europe/Kyiv`. И `useSyncExternalStore` спасает от разницы поясов, но не от разницы ICU: бери формат, который совпадает во всех браузерах, как `withTime`, а `short` в ru сломает гидрацию в Safari ([таблица выше](#getformatter-и-useformatter)).
 
 Прочитать текущий пояс можно через `useTimeZone()` / `await getTimeZone()`.
 
 ## Перенос в свой проект
 
-1. Объяви `formats` в `request.ts` с `satisfies Formats`, экспортируй их и подключи `Formats: typeof formats` в `AppConfig` ([01-setup.md](./01-setup.md)).
+1. Объяви `formats` в `formats.ts` с `satisfies Formats`, передай их в `request.ts` и подключи `Formats: typeof formats` в `AppConfig` ([01-setup.md](./01-setup.md)).
 2. Имена выбирай осознанно. `short`/`long`/`currency`/`percent` перекрывают ICU-стили в сообщениях, а `dateTime`-форматы действуют и на `{x, time, …}`. Время держи в отдельном формате.
 3. Задай `timeZone` явно, иначе HTML будет зависеть от машины сборки.
-4. `now: new Date()` оставляй, если на статических страницах есть клиентские островки с `useNow`. На сервере относительное время считай от явной опорной даты, а не от `now`. С Cache Components `now` убери.
-5. Форматируй на сервере (`getFormatter`). `useFormatter` — для островков, которым действительно нужен клиент.
-6. В тестах сравнивай строки с нормализацией пробелов. После обновления Node перепроверь ожидаемые строки. Как устроены e2e-проверки, описано в [14-testing.md](./14-testing.md).
+4. Не задавай `now` в `request.ts`. На сервере считай относительное время от явной даты или внутри `'use cache'`, на клиенте — через `useNow` под `<Suspense>`, с `use(browser())` в первой строке островка.
+5. Форматируй на сервере (`getFormatter`). `useFormatter` — для островков, которым действительно нужен клиент, и с форматами, которые совпадают во всех браузерах.
+6. Списки сортируй через `Intl.Collator` с локалью страницы.
+7. В тестах сравнивай строки с нормализацией пробелов. После обновления Node перепроверь ожидаемые строки. Как устроены e2e-проверки, описано в [14-testing.md](./14-testing.md).

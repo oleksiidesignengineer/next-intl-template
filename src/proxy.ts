@@ -1,8 +1,23 @@
+import type { NextRequest } from 'next/server'
 import createMiddleware from 'next-intl/middleware'
 
 import { routing } from './shared/i18n/routing'
 
-export default createMiddleware(routing)
+const byVisitor = createMiddleware(routing)
+const byUrl = createMiddleware({ ...routing, localeDetection: false })
+
+/**
+ * Only a page load follows the visitor's language. Requests of the client router
+ * (prefetches, navigations, Server Actions) keep the language of their URL: if
+ * NEXT_LOCALE changes in another tab, a redirect to the other language makes the
+ * router of an open page repeat its prefetches forever. Not for `localePrefix:
+ * 'never'`: a URL says nothing about the language there (docs/08-pathnames.md).
+ */
+function handleI18nRouting(request: NextRequest) {
+  return request.headers.get('sec-fetch-dest') === 'empty' ? byUrl(request) : byVisitor(request)
+}
+
+export default handleI18nRouting
 
 export const config = {
   // Run on every page path EXCEPT:

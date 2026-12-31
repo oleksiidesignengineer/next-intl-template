@@ -1,4 +1,5 @@
 import { getTranslations } from 'next-intl/server'
+import { Suspense } from 'react'
 
 import { LangSwitcher } from '@/features/locale-switch'
 import { LOCALE_NATIVE_NAMES } from '@/shared/config/locales'
@@ -29,14 +30,19 @@ export default async function SiteHeader() {
           ))}
         </nav>
         {/* Labels are passed from the server: the switcher needs no messages on
-            the client, and native names are computed once, by the server's ICU. */}
-        <LangSwitcher
-          label={tCommon('languageSwitcher')}
-          options={routing.locales.map((locale) => ({
-            locale,
-            name: LOCALE_NATIVE_NAMES[locale],
-          }))}
-        />
+            the client, and native names are computed once, by the server's ICU.
+            <Suspense>: the switcher reads the URL (usePathname, useParams). On
+            pre-rendered pages it is in the HTML anyway, but with cacheComponents
+            a dynamic route without generateStaticParams doesn't build without it. */}
+        <Suspense>
+          <LangSwitcher
+            label={tCommon('languageSwitcher')}
+            options={routing.locales.map((locale) => ({
+              locale,
+              name: LOCALE_NATIVE_NAMES[locale],
+            }))}
+          />
+        </Suspense>
       </div>
     </header>
   )

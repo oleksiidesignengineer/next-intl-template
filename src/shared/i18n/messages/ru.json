@@ -44,7 +44,7 @@
     "terms": "Принимаю <link>условия</link> и <strong>политику конфиденциальности</strong>",
     "role": "{role, select, admin {Администратор} editor {Редактор} other {Пользователь}}",
     "step": "{step, selectordinal, other {#-й}} шаг",
-    "downloads": "{count, number, ::compact-short} {count, plural, one {загрузка} few {загрузки} many {загрузок} other {загрузки}}",
+    "downloads": "{count, number, ::compact-short} {form, plural, one {загрузка} few {загрузки} many {загрузок} other {загрузки}}",
     "labels": {
       "count": "Количество",
       "name": "Имя",
@@ -53,7 +53,7 @@
   },
   "formats": {
     "title": "Форматы",
-    "intro": "Именованные форматы (short, long, withTime, currency, percent) описаны в src/shared/i18n/request.ts, остальные заданы опциями на месте.",
+    "intro": "Именованные форматы (short, long, withTime, currency, percent) описаны в src/shared/i18n/formats.ts, остальные заданы опциями на месте.",
     "date": "Дата (short)",
     "dateLong": "Дата (long)",
     "dateWithTime": "Дата и время",
@@ -75,6 +75,7 @@
     "title": "Блог",
     "intro": "Примеры динамических роутов с локализованной мета-информацией.",
     "publishedOn": "Опубликовано {date, date, long}",
+    "notTranslated": "Перевода этой статьи пока нет. Язык оригинала: {language}.",
     "noResults": "Постов пока нет."
   },
   "contact": {
@@ -99,7 +100,12 @@
     },
     "submit": "Отправить",
     "submitting": "Отправляем…",
-    "successToast": "Спасибо! Сообщение получено."
+    "successToast": "Спасибо! Сообщение получено.",
+    "failed": "Не удалось отправить сообщение. Проверь соединение и попробуй ещё раз."
+  },
+  "contactEmail": {
+    "subject": "Мы получили твоё сообщение",
+    "body": "<p>Спасибо за обращение! Мы получили твоё сообщение {date, date, long} и скоро ответим.</p><p><link>Вернуться на сайт</link></p>"
   },
   "notFound": {
     "title": "Страница не найдена",

@@ -1,8 +1,6 @@
-import { searchParamsToObject } from './search-params'
-
 export type HrefObject = {
   pathname: string
-  query?: Record<string, string | string[]>
+  query?: string
   hash?: string
 }
 
@@ -19,11 +17,13 @@ export type HrefObject = {
 export function splitHref(href: string): string | HrefObject {
   if (!href.startsWith('/') || href.startsWith('//') || !/[?#]/.test(href)) return href
 
-  const url = new URL(href, 'http://localhost')
+  const { pathname, search, hash } = new URL(href, 'http://localhost')
   return {
-    pathname: url.pathname,
-    ...(url.search && { query: searchParamsToObject(url.searchParams) }),
-    ...(url.hash && { hash: url.hash.slice(1) }),
+    pathname,
+    // A string, not an object: it keeps repeated params and the original
+    // encoding. Without the '?', or next/link would render '??tab=1'.
+    ...(search && { query: search.slice(1) }),
+    ...(hash && { hash: hash.slice(1) }),
   }
 }
 

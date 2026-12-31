@@ -9,7 +9,6 @@ export async function generateMetadata() {
     href: '/',
     title: t('name'),
     description: t('description'),
-    absoluteTitle: true,
   })
 }
 

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { Geist } from 'next/font/google'
 import { getLocale, getTranslations } from 'next-intl/server'
+import type { CSSProperties } from 'react'
 import { Toaster } from 'sonner'
 
 import { TEXT_DIRECTION } from '@/shared/config/locales'
@@ -17,24 +18,18 @@ const geist = Geist({
 })
 
 // Pre-render every locale at build time. With next/root-params this is all
-// static rendering needs — no setRequestLocale in layouts or pages.
+// static rendering needs — no setRequestLocale in layouts or pages. Unknown
+// locales end in notFound() of request.ts (`dynamicParams = false` doesn't exist
+// with cacheComponents).
 export function generateStaticParams() {
   return routing.locales.map((locale) => ({ locale }))
 }
 
-// The set of locales — and, inherited, of blog slugs — is closed: unknown
-// values are a 404 instead of an on-demand render cached per URL.
-// `false` in ANY segment closes the whole route, so a project with params from
-// a CMS removes this line (a nested `dynamicParams = true` doesn't reopen it);
-// notFound() in request.ts and the pages then keeps unknown values out. Also
-// remove it when enabling cacheComponents (not supported there).
-export const dynamicParams = false
-
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('site')
   return {
-    // Resolves relative URLs in metadata (e.g. og:image, see
-    // src/shared/seo/og-image.ts) against the canonical origin, not the request host.
+    // Resolves relative URLs in metadata against the canonical origin, not the
+    // request host: og:image of a page without buildPageMetadata.
     metadataBase: SITE_URL,
     title: { default: t('name'), template: `%s | ${t('name')}` },
     description: t('description'),
@@ -58,8 +53,16 @@ export default async function LocaleLayout({ children }: LayoutProps<'/[locale]'
         <ClientMessages namespaces={['error']}>
           <SiteHeader />
           <main className="flex-1 container mx-auto px-4 py-8">{children}</main>
-          {/* Text direction is read from <html dir> by sonner itself. */}
-          <Toaster position="top-right" richColors containerAriaLabel={t('notifications')} />
+          {/* Text direction is read from <html dir> by sonner itself, but its
+              position is physical: mirror it, or toasts cover the start of the
+              navigation in RTL. */}
+          <Toaster
+            position={TEXT_DIRECTION[locale] === 'rtl' ? 'top-left' : 'top-right'}
+            richColors
+            // sonner's green on light green is 4.25:1, WCAG AA asks for 4.5:1.
+            style={{ '--success-text': 'hsl(140 100% 23%)' } as CSSProperties}
+            containerAriaLabel={t('notifications')}
+          />
         </ClientMessages>
       </body>
     </html>

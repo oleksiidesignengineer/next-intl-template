@@ -13,26 +13,28 @@ Next.js project and adapt the slice inventory to your domain.
 src/
   app/[locale]/            # root layout + routes; one page's client islands in <route>/_components/
   widgets/site-header/     # server widget: navigation + LangSwitcher, rendered by [locale]/layout.tsx
-  features/contact/        # ui/ContactForm (client), api/actions.ts (Server Action), model/schema.ts (zod)
+  features/contact/        # ui/ContactForm (client), model/schema.ts (zod),
+                           # api/: actions.ts (Server Action), confirmation-email.ts
   features/locale-switch/  # ui/LangSwitcher (client island)
   entities/post/           # model/types.ts, api/posts.ts (stub data source, no ui/)
   shared/
     config/                # locales.ts (native names, text direction), site.ts (SITE_URL)
-    i18n/                  # routing, request config, navigation, ClientMessages, messages/*.json
-    lib/                   # href.ts, search-params.ts
-    seo/                   # page metadata, hreflang, OG image path, og:locale codes
+    i18n/                  # routing, request config, load-messages, navigation, ClientMessages, messages/*.json
+    lib/                   # href.ts
+    seo/                   # page metadata, hreflang, OG image and RSS paths, og:locale codes
     styles/  ui/           # globals.css; the Link wrapper
 ```
 
 - **Границы.** Обход бареля ловит правило `no-restricted-imports` в [eslint.config.mjs](../eslint.config.mjs) — те же паттерны, что в разделе [Enforcement](#enforcement). Из чужого слайса импортируй только через его `index.ts`, внутри своего — относительными путями (`../model/schema`): `@/features/contact/model/schema` линтер запрещает и изнутри слайса. Направление слоёв из таблицы [Import rules](#import-rules-the-one-rule-that-matters) линтер не проверяет: `@/widgets/…` из сущности, барель другой фичи из фичи и относительный `../../features/x/ui/…` проходят. За этим следи на ревью.
 - **Алиас.** `@/*` → `./src/*` в [tsconfig.json](../tsconfig.json), без `baseUrl`.
-- **Маршруты.** Все страницы лежат под `src/app/[locale]/`, а `src/app/[locale]/layout.tsx` — root layout (файла `src/app/layout.tsx` нет). Только так `[locale]` становится root param, который читает `next/root-params` ([02-app-router.md](./02-app-router.md)). В корне `src/app/` остались только файлы без локали: `sitemap.ts`, `robots.ts`, `favicon.ico`, корневые 404 (`global-not-found.tsx`, `not-found.tsx`) и `global-error.tsx`. Пути из примеров ниже вида `src/app/(app)/…` здесь превращаются в `src/app/[locale]/(app)/…`.
+- **Маршруты.** Все страницы лежат под `src/app/[locale]/`, а `src/app/[locale]/layout.tsx` — root layout (файла `src/app/layout.tsx` нет). Только так `[locale]` становится root param, который читает `next/root-params` ([02-app-router.md](./02-app-router.md)). В корне `src/app/` остались только файлы без локали: `sitemap.ts`, `robots.ts`, `favicon.ico`, корневая 404 (`not-found.tsx`) и `global-error.tsx`. Пути из примеров ниже вида `src/app/(app)/…` здесь превращаются в `src/app/[locale]/(app)/…`.
 - **Островки одной страницы.** Клиентские островки демо-страниц — не слайсы, а приватные папки Next `_components/` рядом с маршрутом. Это и есть вариант «inline code in `src/app/<route>/`» из раздела [Maintenance](#maintenance).
 - **Чего нет.** TanStack Query, Zustand, `shared/api`, `shared/auth` и `shared/state` в шаблоне отсутствуют. Разделы о них описывают, куда их положить, *если добавишь*.
-- **Сниппеты ниже — обобщённые примеры, а не код шаблона.** Это касается и `entities/post` с `PostCard` и `usePost`: настоящий слайс в шаблоне состоит только из `model/` и `api/`, а его барель экспортирует `getAllPosts`, `getPostBySlug` и типы. И навигация в шаблоне своя: `Link` бери из `@/shared/ui/Link`, а `useRouter`, `usePathname`, `redirect` — из `@/shared/i18n/navigation`. То же правило `no-restricted-imports` запрещает `next/link` и эти импорты из `next/navigation`, так что `usePathname` из `next/navigation` в примерах ниже здесь не пройдёт линт.
-- **i18n и слои.** Инфраструктура i18n (`routing`, `request`, `navigation`) одна на приложение и лежит в `shared/i18n`. Переводы — это namespace'ы в `messages/<locale>.json`, а не файлы внутри слайсов. Namespace обычно соответствует слайсу или странице: `contactForm` ↔ клиентская форма `features/contact`, `contact` ↔ страница `/contact` и ошибки её action (остаются на сервере), `header` ↔ `widgets/site-header`.
+- **Сниппеты ниже — обобщённые примеры, а не код шаблона.** Это касается и `entities/post` с `PostCard` и `usePost`: настоящий слайс в шаблоне состоит только из `model/` и `api/`, а его барель экспортирует `getPosts`, `findPost`, ещё несколько функций выборки и типы. И навигация в шаблоне своя: `Link` бери из `@/shared/ui/Link`, а `useRouter`, `usePathname`, `redirect` — из `@/shared/i18n/navigation`. То же правило `no-restricted-imports` запрещает `next/link` и эти импорты из `next/navigation`, так что `usePathname` из `next/navigation` в примерах ниже здесь не пройдёт линт.
+- **i18n и слои.** Инфраструктура i18n (`routing`, `request`, `navigation`) одна на приложение и лежит в `shared/i18n`. Переводы — это namespace'ы в `messages/<locale>.json`, а не файлы внутри слайсов. Namespace обычно соответствует слайсу или странице: `contactForm` ↔ клиентская форма `features/contact`, `contact` ↔ страница `/contact` и ошибки её action (остаются на сервере), `contactEmail` ↔ письмо из той же фичи, `header` ↔ `widgets/site-header`.
 - **Где `'use client'`.** Серверные виджеты и фичи переводят через `getTranslations`, и их строки на клиент не уходят. Клиентский лист получает текст пропами (`LangSwitcher`) или через `<ClientMessages>` на странице (`ContactForm`) — см. [03-translations.md](./03-translations.md).
 - **Server Action.** Живёт в фиче (`features/contact/api/actions.ts`) и экспортируется через барель. Локаль в неё привязывает страница — [12-server-actions.md](./12-server-actions.md).
+- **Route Handler.** RSS-лента `src/app/[locale]/blog/rss.xml/route.ts` остаётся файлом маршрута: посты берёт из бареля `entities/post`, путь ленты — из `shared/seo/feed.ts`, потому что он нужен и странице блога.
 
 ## Goal
 
@@ -120,28 +122,21 @@ all. A minimal example:
 {
   rules: {
     'no-restricted-imports': ['error', {
-      patterns: [
-        { group: ['@/entities/*/api/*', '@/entities/*/ui/*',
-                  '@/entities/*/lib/*', '@/entities/*/model/*'],
-          message: 'Import from the entity slice root (@/entities/<x>).' },
-        { group: ['@/features/*/ui/*', '@/features/*/api/*',
-                  '@/features/*/hooks/*', '@/features/*/model/*'],
-          message: 'Import from the feature slice root (@/features/<x>).' },
-        { group: ['@/widgets/*/ui/*', '@/widgets/*/components/*',
-                  '@/widgets/*/hooks/*', '@/widgets/*/model/*'],
-          message: 'Import from the widget slice root (@/widgets/<x>).' },
-      ],
+      patterns: ['entities', 'features', 'widgets'].map((layer) => ({
+        // Everything below the slice folder, whatever the segment is called.
+        group: [`@/${layer}/*/*`],
+        message: `Import from the slice root (@/${layer}/<x>).`,
+      })),
     }],
   },
 }
 ```
 
-This template ships the same three patterns in `eslint.config.mjs`
+This template ships the same patterns in `eslint.config.mjs`
 (`fsdPatterns`). Its rule also has `paths`: they ban `next/link` and
 `useRouter` / `usePathname` / `redirect` / `permanentRedirect` from
 `next/navigation` in favour of the locale-aware `@/shared/ui/Link` and
-`@/shared/i18n/navigation`. The two root 404s, rendered without a
-locale, get an override with the patterns only.
+`@/shared/i18n/navigation`.
 
 The rule matches import strings, nothing more. A deep `@/...` path is
 an error even from inside the same slice (use relative imports there).
@@ -367,6 +362,11 @@ import { useAuth } from '@/shared/auth';
 
 Rule of thumb: if a layout needs a hook, the hook belongs in a widget
 the layout renders, not in the layout itself.
+
+With Cache Components, wrap a leaf that reads the URL (`usePathname`,
+`useParams`) in `<Suspense>`: otherwise a dynamic route without
+`generateStaticParams` under this layout fails to build. On prerendered
+pages the leaf is in the HTML either way.
 
 ### Suggested route shape
 

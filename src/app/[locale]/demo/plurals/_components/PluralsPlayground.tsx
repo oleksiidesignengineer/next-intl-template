@@ -23,6 +23,7 @@ export function PluralsPlayground() {
           {t('labels.count')}
           <input
             type="number"
+            autoComplete="off"
             min={0}
             value={count}
             onChange={(event) => setCount(Number(event.target.value))}
@@ -32,6 +33,7 @@ export function PluralsPlayground() {
         <label className="flex flex-col gap-1 text-sm">
           {t('labels.name')}
           <input
+            autoComplete="off"
             value={name}
             onChange={(event) => setName(event.target.value)}
             className="border border-gray-300 rounded px-2 py-1"
@@ -40,6 +42,7 @@ export function PluralsPlayground() {
         <label className="flex flex-col gap-1 text-sm">
           {t('labels.role')}
           <select
+            autoComplete="off"
             value={role}
             onChange={(event) => setRole(event.target.value as Role)}
             className="border border-gray-300 rounded px-2 py-1"

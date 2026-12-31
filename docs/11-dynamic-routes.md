@@ -1,46 +1,66 @@
 # Динамические роуты: `/blog/[slug]`
 
-Блог показывает SSG для пар «локаль × slug»: 3 локали × 3 поста = **9 статических страниц**. Slug во всех локалях одинаковый, префикс локали добавляет next-intl: `/blog/hello-world` для `en` (default, `as-needed`), `/ru/blog/hello-world`, `/uk/blog/hello-world`.
+Блог показывает три ситуации, которые встречаются почти на любом многоязычном сайте с CMS:
+
+| Пост | Что в нём показано | URL |
+|---|---|---|
+| `hello-world` | свой slug у каждого языка, один из них кириллицей | `/blog/hello-world`, `/ru/blog/привет-мир`, `/uk/blog/pryvit-svit` |
+| `next-intl-tips` | один slug на все языки | `/blog/next-intl-tips`, `/ru/blog/next-intl-tips`, `/uk/blog/next-intl-tips` |
+| `i18n-best-practices` | нет перевода на украинский | `/blog/i18n-best-practices`, `/ru/blog/i18n-best-practices`; `/uk/blog/i18n-best-practices` показывает оригинал |
 
 Файлы:
+- [src/entities/post/](../src/entities/post/index.ts) — данные;
 - [src/app/[locale]/blog/page.tsx](../src/app/[locale]/blog/page.tsx) — список постов;
 - [src/app/[locale]/blog/[slug]/page.tsx](../src/app/[locale]/blog/[slug]/page.tsx) — пост;
-- [src/entities/post/](../src/entities/post/index.ts) — данные.
+- [tests/e2e/blog.spec.ts](../tests/e2e/blog.spec.ts) — проверки всего, что описано ниже для шаблона.
 
-Как локаль попадает в серверный код и зачем `generateStaticParams` в layout, описано в [02-app-router.md](./02-app-router.md). Навигация — в [06-navigation.md](./06-navigation.md).
+Как локаль попадает в серверный код, описано в [02-app-router.md](./02-app-router.md). Навигация — в [06-navigation.md](./06-navigation.md). Замеры сделаны на `next start`, Next.js 16.5.3 и next-intl 4.17.5, с Cache Components.
 
 ## Данные: `src/entities/post`
 
 ```ts
 export type BlogPost = {
-  slug: string
   publishedAt: string // ISO date string
-  translations: Record<Locale, BlogPostTranslation>
+  /** Language the post was written in: shown where a translation is missing. */
+  originalLocale: Locale
+  /** Only the languages the post exists in, each with its own slug. */
+  translations: Partial<Record<Locale, BlogPostTranslation>>
 }
 ```
 
-Выдержка из [model/types.ts](../src/entities/post/model/types.ts). `Locale` здесь — `import type { Locale } from 'next-intl'`, union из `routing.locales`. Поэтому при добавлении локали TypeScript потребует перевод для каждого поста. В CMS переводов может не быть, этот случай разобран [ниже](#пост-переведён-не-на-все-языки).
+Slug лежит внутри перевода, а `translations` — `Partial`: перевода может не быть. Страницы работают не с этим типом, а с `LocalizedPost` — постом глазами одной локали. В нём уже есть тексты, готовый `href`, `contentLocale` (язык текстов) и `hrefs` со ссылками на все языковые версии. Так обычно отвечает и CMS, когда спрашиваешь у неё конкретный язык. Оба типа — в [model/types.ts](../src/entities/post/model/types.ts).
 
-[api/posts.ts](../src/entities/post/api/posts.ts) экспортирует `getAllPosts()` (свежие первыми) и `getPostBySlug(slug)`. Данные захардкожены. В реальном проекте замени реализацию на запрос к CMS или базе. Такой запрос асинхронный, поэтому функции начнут возвращать `Promise`, и в местах вызова (страницы блога, `generateStaticParams`, `generateMetadata`, [sitemap.ts](../src/app/sitemap.ts)) добавится `await`. Импорт — только через барель `@/entities/post` (правило FSD, см. [FSD_GUIDE.md](./FSD_GUIDE.md)).
+[api/posts.ts](../src/entities/post/api/posts.ts) экспортирует:
 
-## `generateStaticParams`: дочерний сегмент возвращает только `slug`
+| Функция | Кому нужна |
+|---|---|
+| `getPosts(locale)` | списку и RSS: только переведённые посты |
+| `findPost(locale, slug)` | странице поста: ищет сначала slug своей локали, потом любой другой |
+| `getAllSlugs()` | `generateStaticParams` |
+| `getAllPosts()`, `getPostHrefs(post)` | sitemap |
+
+Данные захардкожены. Как заменить их на CMS, показано [ниже](#много-постов). Импорт — только через барель `@/entities/post` (правило FSD, см. [FSD_GUIDE.md](./FSD_GUIDE.md)).
+
+## `generateStaticParams`: каждой локали — slug всех языков
 
 ```tsx
-// Every (locale × slug) pair is pre-rendered: the locale values come from
-// [locale]/layout.tsx's generateStaticParams, the slugs from here.
 export function generateStaticParams() {
-  return getAllPosts().map((post) => ({ slug: post.slug }))
+  return getAllSlugs().map((slug) => ({ slug }))
 }
 ```
 
-Локали перечисляет `generateStaticParams` корневого layout. Next.js вызывает дочернюю функцию один раз для каждого набора параметров родителя и объединяет результаты: 3 × 3 = 9 страниц, в выводе `next build` они помечены `●`. Возвращать `locale` из дочернего `generateStaticParams` (через `flatMap` по `routing.locales`) не нужно.
+Напрашивается вернуть для `ru` только русские slug. Это ошибка, которую видно не сразу. Русский браузер открывает присланную английскую ссылку `/blog/hello-world`, proxy по `Accept-Language` уводит его на `/ru/blog/hello-world`, а такого slug в `ru` нет — 404 на рабочей ссылке. То же с переключателем языка: он сохраняет текущий slug.
+
+Поэтому каждая локаль знает slug всех языков, а страница редиректит чужой на свой. Локали перечисляет `generateStaticParams` корневого layout, Next.js вызывает дочернюю функцию для каждой: 3 локали × 5 slug = 15 пререндеренных страниц, 6 из них — редиректы. Возвращать `locale` из дочерней функции не нужно.
+
+Slug разных постов не должны совпадать между языками. Иначе по чужой ссылке может открыться не тот пост.
 
 ### Если список slug зависит от локали
 
-Когда CMS отдаёт посты по языкам, возьми локаль из аргумента `params`: его заполняет родительский `generateStaticParams`.
+Когда нужны данные локали, возьми её из аргумента `params`: его заполняет родительский `generateStaticParams`.
 
 ```tsx
-// example: slugs fetched per locale from a CMS
+// example: slugs fetched per locale
 export async function generateStaticParams({
   params: { locale },
 }: {
@@ -51,89 +71,275 @@ export async function generateStaticParams({
 }
 ```
 
-Здесь `locale` — это `string`. Если клиент CMS ждёт `Locale`, сузь значение через `hasLocale(routing.locales, locale)`.
+Здесь `locale` — это `string`. Если клиент CMS ждёт `Locale`, сузь значение через `hasLocale(routing.locales, locale)`. `getLocale()` и `getTranslations('blog')` во вложенном `generateStaticParams` тоже работают и возвращают значения нужной локали.
 
-Root params во вложенном `generateStaticParams` тоже доступны. По документации Next.js там работает getter из `next/root-params`, и это проверено в шаблоне: `rootParams.locale()` и `getTranslations('blog')` без явной локали возвращают значения нужной локали и в `next build`, и в `next dev`. Аргумент `params` всё равно удобнее: зависимость видна в сигнатуре.
+Чужие slug в такой список не попадают и рендерятся при первом запросе. Поэтому поиск поста всё равно должен находить их, а не отвечать 404.
 
-### Много постов
+С Cache Components `generateStaticParams` обязан вернуть хотя бы один элемент. Пустая CMS останавливает сборку: «When using Cache Components, all `generateStaticParams` functions must return at least one result». На этот случай верни заглушку, например `[{ slug: '_' }]`: она пререндерится как 404 и больше ничему не мешает.
 
-В шаблоне список slug закрыт: `export const dynamicParams = false` в [`[locale]/layout.tsx`](../src/app/[locale]/layout.tsx) действует на все маршруты ниже, и slug вне `generateStaticParams` сразу получает 404. Для захардкоженных постов это правильно. Если же постов много и ты хочешь пререндерить только часть (например, свежие), а остальные рендерить при первом запросе, список нужно открыть:
-
-- **убери `dynamicParams = false` из layout.** `export const dynamicParams = true` в `blog/[slug]/page.tsx` его не перекрывает: Next.js закрывает маршрут, если `false` объявил хоть один сегмент пути. Это проверено, подробнее в [02-app-router.md](./02-app-router.md#generatestaticparams);
-- неизвестные локали после этого отсекает `notFound()` в `request.ts`, а неизвестные slug — `notFound()` в странице (см. [ниже](#404-при-неизвестном-slug));
-- сегменты, где список должен остаться закрытым, могут объявить `dynamicParams = false` у себя.
-
-## Страница: `PageProps` и `getLocale()`
+## Страница
 
 ```tsx
 export default async function BlogPostPage({ params }: Props) {
-  const { slug } = await params
-  const post = getPostBySlug(slug)
-  if (!post) notFound()
-
+  const slug = await getSlug(params)
   const locale = await getLocale()
-  const t = await getTranslations('blog')
-  const translation = post.translations[locale]
+  const post = findPost(locale, slug)
+  if (!post) notFound()
+  // Slug of another language → the slug of this one. Untyped href: the same
+  // deliberate cast as in @/shared/ui/Link.
+  if (post.slug !== slug) redirect({ href: post.href as never, locale })
 ```
 
-- **`type Props = PageProps<'/[locale]/blog/[slug]'>`.** Это глобальный хелпер: Next.js генерирует его при `next dev`, `next build` и `next typegen`. В `params` есть `{ locale: string; slug: string }`, но страница читает только `slug`.
-- **Локаль — из `getLocale()`, а не из `params`.** `getLocale()` возвращает union `Locale`, поэтому `post.translations[locale]` типизирован без каста. `params.locale` — это `string`, и для того же индекса пришлось бы сужать его вручную. Неизвестную локаль к этому моменту уже отсеяли `dynamicParams = false` и `request.ts`.
-- **`setRequestLocale` не нужен.** Страница статическая благодаря root params и `generateStaticParams`.
-- **`t('publishedOn', { date: new Date(post.publishedAt) })`** — сообщение `Published on {date, date, long}`. Стиль `long` здесь — глобальный формат из `formats` в [request.ts](../src/shared/i18n/request.ts): его опции накладываются поверх встроенного ICU-стиля `long` по полям, а не заменяют его целиком. Сейчас они совпадают со встроенными, поэтому на `/blog/hello-world` выходит «Published on April 12, 2026». Подробнее в [05-formatting.md](./05-formatting.md).
+- **`type Props = PageProps<'/[locale]/blog/[slug]'>`.** Глобальный хелпер, Next.js генерирует его при `next dev`, `next build` и `next typegen`. Из `params` страница читает только `slug`.
+- **Локаль — из `getLocale()`, а не из `params`.** Она возвращает union `Locale`, а `params.locale` — это `string`, и сужать его пришлось бы вручную.
+- **`t('publishedOn', { date: new Date(post.publishedAt) })`** — сообщение `Published on {date, date, long}`. Стиль `long` здесь — глобальный формат из [formats.ts](../src/shared/i18n/formats.ts). На `/blog/hello-world` выходит «Published on April 12, 2026». Подробнее в [05-formatting.md](./05-formatting.md).
+
+### Кириллица в slug
+
+Next.js передаёт сегмент в `params` закодированным: `%D0%BF%D1%80%D0%B8…` вместо `привет-мир`. Поиск по такой строке пост не находит. Сборка при этом не падает: страница пререндерится как 404, а sitemap и hreflang на неё ссылаются. Поэтому страница и `generateMetadata` берут slug через `getSlug`, который его раскодирует.
+
+Правила для не-ASCII slug:
+
+- **Из `generateStaticParams` возвращай slug как есть.** С закодированным значением пререндерится 404.
+- **В `href` кодируй** (`encodeURIComponent`, в шаблоне это делает `postHref`). `<a>` переживёт и сырую кириллицу, а `redirect` — нет: 500, `ERR_INVALID_CHAR` в заголовке `Location`.
+- **Раскодируй с `try/catch`.** При рендере по запросу Next.js передаёт одно и то же значение то закодированным, то уже раскодированным. На `/blog/100%25` голый `decodeURIComponent('100%')` бросает `URIError`, и вместо 404 получается 500:
+
+  ```ts
+  async function getSlug(params: Props['params']) {
+    const { slug } = await params
+    try {
+      return decodeURIComponent(slug)
+    } catch {
+      return slug
+    }
+  }
+  ```
+- **Держи кириллический slug короче 40 букв.** В имени файла кеша буква занимает 6 байт, предел имени — 255. Страница с более длинным slug открывается, но на диск не попадает: в логе `ENAMETOOLONG`, после каждого перезапуска она рендерится заново.
+- **Храни slug в NFC** (`slug.normalize('NFC')` при сохранении). `й` и `ї` бывают одним символом или буквой со знаком: на вид адреса одинаковы, а второй отвечает 404.
+- **Точка в slug (`v1.2`)** у дефолтной локали даёт 404, хотя список и sitemap на пост ссылаются. Нужна запись в matcher ([01-setup.md](./01-setup.md#matcher-что-важно-знать)).
+- **Первый запрос после деплоя рендерит страницу заново.** Так на Next.js 16.5.3 с `partialPrefetching: true`: сборка кладёт страницу под именем `привет-мир`, а сервер ищет закодированный ключ и получает `x-nextjs-cache: MISS`, дальше `HIT`. Для посетителя разницы нет, но работающему серверу нужны и CMS, и `SITE_URL`: без неё canonical такой страницы указывает на `http://localhost:3000` ([07-metadata-seo.md](./07-metadata-seo.md#один-origin-site_url)). С `partialPrefetching: false` или без Cache Components сразу приходит `HIT`. Транслит в slug (`pryvit-svit`) снимает всё, кроме `try/catch`.
+
+### Чужой slug: редирект на свой
+
+`/ru/blog/hello-world` отвечает 307 на `/ru/blog/привет-мир`. Так заканчивается и путь русского браузера по английской ссылке, и смена языка на странице поста: `LangSwitcher` меняет только локаль, остальное делает страница. Редирект пререндерен и отдаётся из кеша.
+
+За это платишь четырежды:
+
+- при смене языка один лишний запрос;
+- пока он идёт, на месте статьи пусто: шапка уже на новом языке, а `<main>` пустой (≈300 мс при задержке сети 300 мс);
+- теряется query: `/ru/blog/hello-world?utm=1` приходит на пост без `utm`;
+- 307 кешируется вместе со страницей (`s-maxage` на год для захардкоженных данных). Сменил slug в CMS — ревалидируй, иначе старый адрес ведёт на старую цель. Прежний slug своего языка после переименования — уже неизвестный slug, то есть 404; редирект с него нужен отдельно.
+
+**Альтернатива: готовые адреса для переключателя.** Страница отдаёт карту путей через клиентский контекст, `LangSwitcher` берёт путь оттуда. Лишнего запроса и пустой статьи нет, query сохраняется. Редирект чужого slug всё равно нужен: ссылку, которую перенаправил proxy, переключатель не исправит. Поэтому в шаблоне только редирект.
+
+```tsx
+// example: src/features/locale-switch/model/locale-hrefs.tsx
+'use client'
+
+import type { Locale } from 'next-intl'
+import { type ReactNode, createContext, useContext, useEffect, useMemo, useState } from 'react'
+
+type LocaleHrefs = Partial<Record<Locale, string>>
+
+const LocaleHrefsContext = createContext<{
+  hrefs: LocaleHrefs | null
+  setHrefs: (hrefs: LocaleHrefs | null) => void
+}>({ hrefs: null, setHrefs: () => {} })
+
+/** Wraps the header and the page in [locale]/layout.tsx. */
+export function LocaleHrefsProvider({ children }: { children: ReactNode }) {
+  const [hrefs, setHrefs] = useState<LocaleHrefs | null>(null)
+  const value = useMemo(() => ({ hrefs, setHrefs }), [hrefs])
+  return <LocaleHrefsContext value={value}>{children}</LocaleHrefsContext>
+}
+
+/** Rendered by a page whose slug differs per locale. */
+export function PageLocaleHrefs({ hrefs }: { hrefs: LocaleHrefs }) {
+  const { setHrefs } = useContext(LocaleHrefsContext)
+  useEffect(() => {
+    setHrefs(hrefs)
+    return () => setHrefs(null)
+  }, [hrefs, setHrefs])
+  return null
+}
+
+export const useLocaleHrefs = () => useContext(LocaleHrefsContext).hrefs
+```
+
+```tsx
+// example: in LangSwitcher, with `const hrefs = useLocaleHrefs()` above
+const href = hrefs?.[next]
+router.replace(
+  (href ? { pathname: href, query } : { pathname, params, query }) as never,
+  { locale: next }
+)
+```
+
+Провайдер оборачивает `<SiteHeader />` и `<main>` в layout, страница поста рендерит `<PageLocaleHrefs hrefs={post.hrefs} />`. `LocaleHrefsProvider` и `PageLocaleHrefs` экспортируй из бареля `@/features/locale-switch`. Проверено в Chromium, Firefox и WebKit: `/blog/hello-world?a=1&a=2` → `/ru/blog/привет-мир?a=1&a=2` одним запросом. После ухода на `/about`, кнопки «Назад» и перехода между постами карта остаётся верной.
+
+### `ensureStatic` и `instant`
+
+```tsx
+export const ensureStatic = 'navigation'
+export const instant = false
+```
+
+**`ensureStatic = 'navigation'` даёт честные коды ответа.** С `partialPrefetching` Next.js на неизвестный URL сразу отдаёт оболочку маршрута, а страницу дорисовывает следом. Статус 200 к этому моменту уже ушёл. Без `ensureStatic` первый запрос выглядит так:
+
+| Запрос | Без `ensureStatic` | С `ensureStatic` |
+|---|---|---|
+| неизвестный slug | 200 и `noindex`, со второго раза 404 | 404 |
+| чужой slug, которого нет в `generateStaticParams` | 200, редирект выполняет JavaScript; со второго раза 307 | 307 |
+
+С ним Next.js ждёт готовую статическую страницу. Взамен страница не может читать `cookies()`, `headers()` и некешированные данные: сборка останавливается с «encountered uncached or runtime data on a route that must be fully static». Остальные условия — в [02-app-router.md](./02-app-router.md#404-ensurestatic-и-instant).
+
+**`instant = false` убирает предупреждение `next dev`.** Вся страница зависит от slug, и dev-сервер просит обернуть её в `<Suspense>`. Здесь этого делать не стоит: длинная статья под `<Suspense>` без JS не видна ([там же](./02-app-router.md#404-ensurestatic-и-instant)). Мгновенный переход даёт `prefetch` на ссылках.
 
 ## `generateMetadata`
 
 ```tsx
 export async function generateMetadata({ params }: Props) {
-  const { slug } = await params
-  const post = getPostBySlug(slug)
-  if (!post) return {}
+  const post = findPost(await getLocale(), await getSlug(params))
+  if (!post) {
+    // The tab title of the localized 404 comes from the page that called
+    // notFound() (see also [...rest]/page.tsx).
+    const t = await getTranslations('notFound')
+    return { title: t('title') }
+  }
 
-  const translation = post.translations[await getLocale()]
   return buildPageMetadata({
-    href: `/blog/${slug}`,
-    title: translation.title,
-    description: translation.excerpt,
+    href: post.hrefs,
+    contentLocale: post.contentLocale,
+    title: post.title,
+    description: post.excerpt,
   })
 }
 ```
 
-- Явная локаль не нужна ни в `getLocale()`, ни в `getTranslations()`: `generateMetadata` — серверный код под root layout, и root params в нём доступны.
-- `buildPageMetadata` собирает title, description, canonical, hreflang для всех локалей с `x-default`, OpenGraph/Twitter и og:image своей локали. `href` передаётся каноническим внутренним путём, без префикса локали. Подробнее в [07-metadata-seo.md](./07-metadata-seo.md).
-- `return {}` для неизвестного slug нужен, когда список slug открыт (см. [Много постов](#много-постов)): тогда страница сама вызовет `notFound()`. В ответ с 404 Next.js добавляет `<meta name="robots" content="noindex">`.
+- **`href` — карта, а не строка.** `post.hrefs` перечисляет пути только тех языков, на которых пост есть. canonical и hreflang получают slug своего языка: на `/ru/blog/привет-мир` стоит `hreflang="uk"` с `/uk/blog/pryvit-svit`. Подробнее в [07-metadata-seo.md](./07-metadata-seo.md).
+- **Заголовок 404.** Название вкладки берётся от страницы, которая вызвала `notFound()`; metadata из `not-found.tsx` до браузера не доходит.
+
+Sitemap получает ту же карту (`entriesFor(getPostHrefs(post))`), поэтому расходиться с `<head>` ему не в чем. Лента RSS строится из `getPosts(locale)` ([07-metadata-seo.md](./07-metadata-seo.md#rss-лента-для-каждой-локали)).
 
 ## Ссылки на пост
 
-В списке ([blog/page.tsx](../src/app/[locale]/blog/page.tsx)):
-
 ```tsx
-<Link href={`/blog/${post.slug}`} className="text-blue-600 hover:underline">
-  {translation.title}
+<Link href={post.href} prefetch className="text-blue-600 hover:underline">
+  {post.title}
 </Link>
 ```
 
-`Link` здесь — обёртка [`@/shared/ui/Link`](../src/shared/ui/Link.tsx) с `href: string`. `/blog/[slug]` нет в `pathnames`: URL во всех локалях одинаковый, и next-intl только добавляет префикс. Почему `pathnames` держим минимальным, объяснено в [08-pathnames.md](./08-pathnames.md).
+`post.href` — внутренний путь без локали (`/blog/%D0%BF…`), префикс добавляет `Link`. `/blog/[slug]` нет в `pathnames`: сам сегмент `/blog` одинаковый во всех локалях. `prefetch` загружает статью целиком, клик работает даже без сети. Без него заранее приходит только общая часть маршрута ([06-navigation.md](./06-navigation.md#prefetch-что-загружается-заранее)).
 
-Переключатель языка на странице поста сохраняет slug. Для маршрута вне `pathnames` `usePathname()` из next-intl возвращает путь как есть (`/blog/hello-world`), и `LangSwitcher` меняет только локаль. Это покрыто e2e: `/blog/hello-world` → `/uk/blog/hello-world`.
+## Пост переведён не на все языки
 
-## Sitemap
+`/uk/blog/i18n-best-practices` отвечает 200 и показывает оригинал в украинском интерфейсе:
 
-```ts
-...getAllPosts().flatMap((post) => entriesFor(`/blog/${post.slug}`)),
+```tsx
+{contentLocale !== locale && (
+  <p role="note" className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm">
+    {t('notTranslated', { language: format.displayName(contentLocale, { type: 'language' }) })}
+  </p>
+)}
+
+<div lang={contentLocale} dir={TEXT_DIRECTION[contentLocale]} className="space-y-6">
 ```
 
-Выдержка из [src/app/sitemap.ts](../src/app/sitemap.ts). Каждый пост даёт по `<url>` на локаль, и в каждом полный набор hreflang с `x-default`. URL строит тот же `buildLanguageUrls`, что и `<link rel="alternate">` в metadata, поэтому sitemap и `<head>` не расходятся.
+- **Не 404.** Сюда приводят переключатель языка и proxy, и текст на чужом языке полезнее пустой страницы. Пометка говорит, что происходит: «Перекладу цієї статті поки немає. Мова оригіналу: англійська».
+- **`lang` и `dir` на тексте.** `<html lang="uk">` относится к интерфейсу. Скринридер, переносы и направление текста смотрят на ближайший `lang` и `dir`.
+- **canonical ведёт на оригинал**, hreflang у страницы нет, `og:locale` — `en_US`. Это делает `contentLocale` в `buildPageMetadata`. `noindex` вместо canonical не ставь: Google не советует выбирать им каноническую страницу.
+- **В списке, RSS, sitemap и hreflang поста нет.** `/uk/blog` показывает два поста из трёх.
 
-## Локализованные URL постов: два разных случая
+Если непереведённых страниц большинство (форум, отзывы), Google описывает другой вариант: hreflang между версиями, у которых переведён только шаблон.
 
-«Локализовать URL поста» может означать две разные задачи, и решаются они по-разному. В шаблоне не включена ни одна: slug общий, сегмент `/blog` одинаковый во всех локалях. Ниже рецепты на случай, если понадобится. Их можно и совмещать: документация next-intl предлагает локализовать статическую часть через `pathnames`, а динамическую брать из CMS.
+## 404 при неизвестном slug
 
-### Случай 1: локализован статический сегмент, slug общий
+`findPost` ничего не нашёл — страница вызывает `notFound()`, и рендерится [src/app/[locale]/not-found.tsx](../src/app/[locale]/not-found.tsx) с шапкой и правильным `lang`. По e2e `/uk/blog/<неизвестный slug>` отвечает 404 с первого запроса, с заголовком «Сторінку не знайдено» на странице и во вкладке. Содержимое появляется в браузере, HTML с сервера — пустая оболочка ([09-error-pages.md](./09-error-pages.md)).
 
-`/blog/hello-world` ↔ `/ru/stati/hello-world` ↔ `/uk/statti/hello-world`.
+**404 кешируется так же, как страница** (`MISS`, затем `HIT`). Для захардкоженных постов это безразлично. С CMS — нет: URL открыли до публикации (бот, превью, рассылка), и после публикации он отдаёт прежнюю 404, пока её не [сбросят](#сброс-вебхук-cms). Каждый новый неизвестный slug `next start` ещё и сохраняет на диск ([02-app-router.md](./02-app-router.md#неизвестные-url-рендерятся-один-раз-и-кешируются)).
+
+> **Грабли: чужой регистр затирает пост, если диск не различает регистр.** Так бывает в macOS и Windows. Запрос `/ru/blog/Next-intl-tips` записывает свою 404 в тот же файл, где лежит готовый `next-intl-tips`, и пост отвечает 404 даже после перезапуска. Помогает только новая сборка. То же с OG-картинкой и лентой: запрос `/EN/opengraph-image` или `/RU/blog/rss.xml` ломает `/en/opengraph-image` и `/ru/blog/rss.xml`. Причина в файловом кеше `next start` (Next.js 16.5.3), с Cache Components и без них одинаково. На диске, который регистр различает, как на обычном Linux-сервере, пост остаётся на месте. Увидел локально необъяснимую 404 на существующем посте — пересобери проект.
+
+## Много постов
+
+С CMS список slug открыт: пререндеришь свежие посты, остальные рендерятся при первом заходе. Код ниже проверен на копии шаблона с тестовой CMS.
+
+### Чтение: `'use cache'`, тег и срок
 
 ```ts
-// example: not enabled in the template
+// example: src/entities/post/api/posts.ts
+import { cacheLife, cacheTag } from 'next/cache'
+
+async function fetchPost(slug: string): Promise<BlogPost | undefined> {
+  'use cache'
+  cacheTag('posts')
+  cacheLife('max')
+  const res = await fetch(`${process.env.CMS_URL}/posts/${encodeURIComponent(slug)}`)
+  if (res.status === 404) return undefined
+  if (!res.ok) throw new Error(`CMS: ${res.status}`)
+  return res.json()
+}
+
+export async function findPost(locale: Locale, slug: string): Promise<LocalizedPost | undefined> {
+  const post = await fetchPost(slug)
+  return post && localize(post, locale)
+}
+
+/** Slugs of the latest posts only: the others are rendered on their first visit. */
+export async function getLatestSlugs(): Promise<string[]> {
+  const latest = (await getAllPosts()).slice(0, 20)
+  return latest.flatMap(({ translations }) => Object.values(translations).map(({ slug }) => slug))
+}
+```
+
+`getAllPosts` устроена так же: функция с `'use cache'` и тем же тегом. `generateStaticParams` берёт `getLatestSlugs()` вместо `getAllSlugs()`, в остальных местах вызова (страницы блога, sitemap, RSS) добавляется только `await`. CMS должна находить пост по slug любого языка, иначе чужой slug даст 404, а не редирект.
+
+- **`'use cache'` обязателен.** Страница с `ensureStatic` не соберётся с некешированным `fetch`. `unstable_cache` вместо него не бери: локаль не попадает в его ключ, и все языки получают один перевод ([02-app-router.md](./02-app-router.md#unstable_cache-путает-языки)).
+- **Ошибку CMS бросай, а не превращай в `undefined`.** Тогда недоступная CMS даёт 500, который не кешируется, и после её возвращения страница открывается. С `undefined` вышла бы закешированная 404.
+- **`cacheLife('max')`** — 30 дней до фоновой проверки, для случая, когда об изменениях сообщает вебхук. Без `cacheLife` действует профиль по умолчанию, 15 минут. Тот же срок получает и 404. Вебхука нет — оставь 15 минут или выбери профиль `'hours'`.
+
+Пост вне `generateStaticParams` при первом запросе отвечает 200 (`MISS`), дальше `HIT`. Ссылка с `prefetch` запускает этот рендер ещё до клика, как только попадает в экран.
+
+### Сброс: вебхук CMS
+
+```ts
+// example: src/app/api/cms-webhook/route.ts
+import { revalidateTag } from 'next/cache'
+
+export async function POST(request: Request) {
+  const secret = process.env.CMS_WEBHOOK_SECRET
+  // Without the first check a missing variable would accept "Bearer undefined".
+  if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) {
+    return new Response(null, { status: 401 })
+  }
+  // Not 'max': that profile would serve the old page (or the old 404) once more.
+  revalidateTag('posts', { expire: 0 })
+  return Response.json({ revalidated: true })
+}
+```
+
+Один вызов обновляет всё, что читает посты: страницы, списки, редиректы чужих slug, sitemap, RSS и закешированные 404.
+
+| Чем сбрасывать | Откуда | Первый запрос после сброса |
+|---|---|---|
+| `revalidateTag('posts', { expire: 0 })` | Route Handler, Server Action | новая версия |
+| `revalidateTag('posts', 'max')` | Route Handler, Server Action | старая ещё раз (`STALE`), в том числе старая 404; следующий — новая |
+| `updateTag('posts')` | только Server Action: в Route Handler бросает ошибку | новая версия |
+| `revalidatePath('/ru/blog/new-post')` | Route Handler, Server Action | новая версия, но только одного URL |
+
+- **Второй аргумент `revalidateTag` обязателен.** Форма с одним аргументом устарела. Документация Next.js рекомендует `'max'`: посетитель не ждёт перегенерации. Для правок текста так и делай, для публикации и смены slug нужен `{ expire: 0 }`. Цена второго: старой версии больше нет, и если CMS в этот момент лежит, страница отвечает 500. С `'max'` она продолжает отдавать прежнюю.
+- **`updateTag` — для своей админки.** Автор сохранил пост в Server Action и сразу видит результат.
+- **`revalidatePath` принимает внутренний путь с кодом локали**: `/en/blog/new-post`, а не `/blog/new-post`. Внешний путь молча ничего не сбрасывает ([08-pathnames.md](./08-pathnames.md#грабли)).
+- **О сбросе знает только тот процесс, который принял вебхук, и только до перезапуска.** Другие экземпляры и тот же сервер после нового `next start` отдают страницы из сборки: прежний текст, прежнюю 404, снятый с публикации пост. Один экземпляр — вызывай вебхук после каждого старта сервера. Несколько — храни кеш и теги в общем хранилище через оба обработчика: [`cacheHandler`](https://nextjs.org/docs/app/api-reference/config/next-config-js/incrementalCacheHandlerPath) для готовых страниц, sitemap и RSS и [`cacheHandlers`](https://nextjs.org/docs/app/api-reference/config/next-config-js/cacheHandlers#distributed-tag-coordination) для функций с `'use cache'`. Одного `cacheHandlers` мало: готовую страницу Next.js отдаёт, не обращаясь к нему.
+- **CDN перед приложением чисти отдельно**: ревалидация Next.js до него не доходит.
+- **`SITE_URL` нужна и работающему серверу**: перегенерированные страницы читают её заново ([07-metadata-seo.md](./07-metadata-seo.md#один-origin-site_url)).
+
+## Локализованный сегмент: `/blog` → `/stati`
+
+Свой slug и свой сегмент — независимые вещи, их можно совместить: `/blog/hello-world` ↔ `/ru/stati/привет-мир` ↔ `/uk/statti/pryvit-svit`. В шаблоне сегмент общий, ниже рецепт.
+
+```ts
+// example: src/shared/i18n/routing.ts
 pathnames: {
   '/about': { en: '/about', ru: '/o-nas', uk: '/pro-nas' },
   '/blog': { en: '/blog', ru: '/stati', uk: '/statti' },
@@ -141,112 +347,44 @@ pathnames: {
 },
 ```
 
-Страницы, `generateStaticParams` и данные не меняются. Proxy переписывает `/ru/stati/hello-world` во внутренний `/ru/blog/hello-world`, а `LangSwitcher` работает без правок: `usePathname()` возвращает шаблон `/blog/[slug]`, а `useParams()` подставляет slug. Проверено: `/ru/stati/hello-world` → `/uk/statti/hello-world`.
-
-**Грабли (проверено).** next-intl сопоставляет с `pathnames` только ключи, а строка `/blog/hello-world` ключом не является. Поэтому строковый `href` не маппится:
-
-- `Link` из `@/shared/ui/Link` рендерит `/ru/blog/hello-world`. До страницы он доходит только через лишний 307 от proxy;
-- хуже того, canonical, hreflang и sitemap строятся через `localizePath` от той же строки и указывают на `/ru/blog/hello-world`, то есть на URL, который отвечает редиректом.
-
-Поэтому для такого маршрута везде используй объектную форму `{ pathname: '/blog/[slug]', params: { slug } }`:
-
-```tsx
-// example: typed Link from navigation — the route is now in `pathnames`
-import { Link } from '@/shared/i18n/navigation'
-
-<Link href={{ pathname: '/blog/[slug]', params: { slug: post.slug } }}>{translation.title}</Link>
-```
-
-Для metadata и sitemap расширь тип `href` по цепочке `localizePath` → `buildLanguageUrls` → `buildAlternates` → `buildPageMetadata`. Сейчас там `string`, а `getPathname` объектную форму принимает:
+Одного конфига мало. next-intl сопоставляет с `pathnames` только ключи, а строка `/blog/hello-world` ключом не является. Со строковым `href` ссылки, canonical, hreflang и sitemap указывали бы на `/ru/blog/…` — на URL, который отвечает 307. Поэтому путь поста должен стать объектом:
 
 ```ts
-// example: localizePath that also accepts the object form
-export function localizePath(
-  locale: Locale,
-  href: string | { pathname: string; params?: Record<string, string> }
-): string {
+// example: src/entities/post — the type and the only place that builds hrefs
+export type PostHref = { pathname: '/blog/[slug]'; params: { slug: string } }
+
+function postHref(slug: string): PostHref {
+  return { pathname: '/blog/[slug]', params: { slug: encodeURIComponent(slug) } }
+}
+```
+
+```ts
+// example: src/shared/i18n/navigation.ts
+export type InternalHref = string | { pathname: string; params?: Record<string, string> }
+
+export function localizePath(locale: Locale, href: InternalHref): string {
   if (typeof href !== 'string') return getPathname({ locale, href: href as never })
-  // ...the template's string branch (query and #hash via splitHref) stays as is
+  // …the string branch stays as is
 }
 ```
-
-Если страницы перегенерируются через `revalidatePath`, учти ещё одну деталь из документации next-intl: для страницы, пререндеренной при сборке, путь указывается внутренний (`/ru/blog/hello-world`), а для отрендеренной по запросу — локализованный (`/ru/stati/hello-world`). Если сомневаешься, используй `revalidateTag` ([next-intl: revalidation](https://next-intl.dev/docs/routing/configuration#localized-pathnames-revalidation)).
-
-### Случай 2: у каждой локали свой slug из CMS
-
-`/blog/hello-world` ↔ `/ru/blog/privet-mir` ↔ `/uk/blog/pryvit-svit`.
-
-Модель данных хранит slug для каждой локали:
 
 ```ts
-// example: CMS-driven slugs, one per locale
-type BlogPost = {
-  id: string
-  publishedAt: string
-  slugs: Record<Locale, string>
-  translations: Record<Locale, BlogPostTranslation>
-}
+// example: src/shared/seo/alternates.ts
+export type LocalizedHref = InternalHref | Partial<Record<Locale, InternalHref>>
+
+// in buildLanguageUrls:
+const localeHref = typeof href === 'string' || 'pathname' in href ? href : href[locale]
 ```
 
-Документация next-intl формулирует главное требование так: переключатель языка и alternate links должны знать URL из CMS. В коде это затрагивает пять мест.
+Осталось поменять на `PostHref` типы `href` и `hrefs` в `LocalizedPost` и результат `getPostHrefs`. Список постов импортирует `Link` из `@/shared/i18n/navigation`: маршрут теперь в карте, и типы совпадают. Из `redirect` на странице поста по той же причине уходит `as never`. `LangSwitcher` не меняется: `usePathname()` вернёт шаблон, `useParams()` — slug.
 
-**1. `generateStaticParams`** возвращает slug своей локали. Пример с `params: { locale }` приведён [выше](#если-список-slug-зависит-от-локали).
+Проверено: все 20 URL из sitemap отвечают 200 без редиректов, `/ru/blog/hello-world` приходит на `/ru/stati/привет-мир`, смена языка ru → uk → en работает в трёх браузерах. RSS остаётся на `/ru/blog/rss.xml`: путь с точкой идёт мимо proxy. Статические страницы рядом (`/blog/archive`) тоже добавь в карту ([08-pathnames.md](./08-pathnames.md#динамические-и-catch-all-сегменты)).
 
-**2. Поиск поста** идёт по паре (локаль, slug), а не только по slug.
+## Если у тебя нет Cache Components
 
-**3. canonical, hreflang и sitemap.** `buildLanguageUrls(href)` подставляет один `href` во все локали, а здесь у каждой локали свой. Нужен вариант, который принимает карту:
+Полный список правок — в [02-app-router.md](./02-app-router.md#если-проект-не-может-включить-cache-components). Для блога важно вот что:
 
-```ts
-// example: hreflang when every locale has its own slug
-export function buildLanguageUrlsFromHrefs(
-  hrefs: Record<Locale, string>
-): Record<Locale | 'x-default', string> {
-  const urls = Object.fromEntries(
-    routing.locales.map((locale) => [locale, absoluteUrl(localizePath(locale, hrefs[locale]))])
-  ) as Record<Locale, string>
-  return { ...urls, 'x-default': urls[routing.defaultLocale] }
-}
-```
-
-Карта строится из `post.slugs`: `/blog/${post.slugs[locale]}` для каждой локали. Её используют и `generateMetadata` (через `buildPageMetadata`, где `href` придётся сделать строкой или картой), и `sitemap.ts`.
-
-**4. Переключатель языка.** `LangSwitcher` сохраняет текущие `params`, поэтому с `/ru/blog/privet-mir` он ведёт на `/uk/blog/privet-mir`. Такого slug в `uk` нет, и пользователь получит 404. Переключатель не может просто узнать правильный slug: он живёт в шапке, которую рендерит layout, а Next.js передаёт layout только его собственные параметры, без `slug` страницы. Есть два варианта:
-
-- **Терпимый поиск на странице (проще).** Если slug не найден в текущей локали, страница ищет пост по slug любой локали и делает редирект на slug своей. Переключатель остаётся как есть. Цена — один лишний редирект при смене языка. Кроме того, такие URL рендерятся по запросу, потому что их нет в `generateStaticParams` этой локали. Значит, список slug должен быть открыт (см. [Много постов](#много-постов)): при `dynamicParams = false` в layout Next.js ответит 404 раньше, чем страница успеет сделать редирект.
-
-  ```tsx
-  // example: CMS-driven slugs; not part of the template
-  const post = await cms.getPost({ locale, slug })
-  if (!post) {
-    // LangSwitcher keeps the slug of the previous locale: find the post by it
-    // and redirect to this locale's own slug.
-    const other = await cms.findPostBySlugInAnyLocale(slug)
-    if (!other) notFound()
-    // Untyped href: the same deliberate cast as in @/shared/ui/Link.
-    redirect({ href: `/blog/${other.slugs[locale]}` as never, locale })
-  }
-  ```
-
-  `redirect` здесь берётся из `@/shared/i18n/navigation`, а не из `next/navigation`: он сам добавляет префикс локали. Чтобы поиск был однозначным, slug должен определять пост во всех локалях.
-- **Готовые URL для переключателя.** Страница знает slug всех локалей и может отдать переключателю готовые адреса: отрендерить переключатель у себя или передать карту URL через клиентский контекст, который читает `LangSwitcher`. Лишнего редиректа нет, но такой код сложнее.
-
-**5. `Link`-заголовок proxy.** Здесь делать ничего не нужно: в [routing.ts](../src/shared/i18n/routing.ts) уже стоит `alternateLinks: false`. С включённым заголовком proxy перечислял бы один и тот же slug для всех локалей, а next-intl прямо называет управление URL из CMS поводом его отключить. hreflang в шаблоне отдают metadata и sitemap.
-
-### Пост переведён не на все языки
-
-Типичная ситуация для CMS. Сделай `slugs` и `translations` типа `Partial<Record<Locale, …>>`. Отсутствующую локаль исключай из `generateStaticParams`, из hreflang и из sitemap: hreflang не должен вести на 404. Для такой страницы переключатель должен вести на что-то осмысленное, например на `/blog` этой локали.
-
-## 404 при неизвестном slug
-
-```tsx
-const post = getPostBySlug(slug)
-if (!post) notFound()
-```
-
-В шаблоне неизвестный slug до этой строки не доходит. Список закрыт `dynamicParams = false` в layout: для slug вне `generateStaticParams` маршрут `blog/[slug]` не совпадает, страница не вызывается, и URL достаётся catch-all `[locale]/[...rest]`, который сам вызывает `notFound()` (проверено логированием; без `[...rest]` ответом была бы английская `global-not-found`). `notFound()` в странице — для случая, когда список открыт: CMS со slug, рендерящимися по запросу, или Cache Components.
-
-В обоих случаях рендерится [src/app/[locale]/not-found.tsx](../src/app/[locale]/not-found.tsx). Это Server Component с `useTranslations`, и он рендерится внутри root layout, то есть с шапкой и правильным `lang`. По e2e `/uk/blog/does-not-exist` отвечает 404 с заголовком «Сторінку не знайдено». Все уровни 404 описаны в [09-error-pages.md](./09-error-pages.md).
-
-Учти, что этот контент появляется только на клиенте: серверный HTML такой 404 — пустая оболочка `<html id="__next_error__">`, статус 404 и `noindex` при этом правильные ([09-error-pages.md](./09-error-pages.md#как-выглядит-ответ-404)).
-
-С включёнными Cache Components это меняется: первый запрос неизвестного slug вне `generateStaticParams` отдаёт 200 с `noindex` (soft 404), потому что к моменту `notFound()` стрим уже начался. Повторные запросы того же URL получают 404 из кеша. Как с этим быть, описано в [02-app-router.md](./02-app-router.md#cache-components).
+- `ensureStatic` и `instant` убери: без `cacheComponents` сборка с ними падает. Честный статус здесь и так: неизвестный slug отвечает 404 с первого раза (`MISS`, затем `HIT`).
+- Закрыть список slug можно экспортом `dynamicParams = false` (с Cache Components он ломает сборку). `false` в любом сегменте закрывает весь маршрут: вложенный `dynamicParams = true` его не открывает. Для CMS список должен быть открыт.
+- Открыв `[locale]`, оставь `experimental.optimisticRouting: false`, иначе при `as-needed` ранний клик после смены языка может показать пустую страницу ([06-navigation.md](./06-navigation.md#зачем-optimisticrouting-false)).
+- Вместо `'use cache'` тег ставится на запрос: `fetch(url, { next: { tags: ['posts'] } })`. `revalidateTag`, `updateTag` и `revalidatePath` работают так же.

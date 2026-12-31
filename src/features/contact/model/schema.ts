@@ -4,6 +4,11 @@ import { z } from 'zod'
 const MESSAGE_MIN = 10
 const MESSAGE_MAX = 1000
 
+// The default pattern of z.email() with letters of any language: the original
+// refuses user@пошта.укр, also in the form user@xn--80a1acn3a.xn--j1amh.
+const EMAIL =
+  /^(?:[\p{L}\p{M}\p{N}_'+-]+\.)*[\p{L}\p{M}\p{N}_'+-]*[\p{L}\p{M}\p{N}_+-]@(?:[\p{L}\p{N}][\p{L}\p{M}\p{N}-]*\.)+(?:\p{L}[\p{L}\p{M}]+|xn--[a-z0-9-]+)$/iu
+
 type ContactErrorsT = Awaited<ReturnType<typeof getTranslations<'contact.errors'>>>
 
 /**
@@ -19,10 +24,12 @@ export function buildContactSchema(t: ContactErrorsT) {
   return z.object({
     email: z
       .string()
+      .trim()
       .min(1, t('emailRequired'))
-      .pipe(z.email(t('emailInvalid'))),
+      .pipe(z.email({ pattern: EMAIL, error: t('emailInvalid') })),
     message: z
       .string()
+      .trim()
       .min(MESSAGE_MIN, t('messageTooShort', { min: MESSAGE_MIN }))
       .max(MESSAGE_MAX, t('messageTooLong', { max: MESSAGE_MAX })),
   })

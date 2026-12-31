@@ -1,2 +1,2 @@
-export type { BlogPost, BlogPostTranslation } from './model/types'
-export { getAllPosts, getPostBySlug } from './api/posts'
+export type { BlogPost, BlogPostTranslation, LocalizedPost } from './model/types'
+export { findPost, getAllPosts, getAllSlugs, getPostHrefs, getPosts } from './api/posts'

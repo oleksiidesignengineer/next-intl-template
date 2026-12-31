@@ -5,10 +5,11 @@
 Коротко:
 
 - **Локаль передаётся в action явно.** `next/root-params` в Server Actions не работает, поэтому `getTranslations('ns')` без локали там падает. Page привязывает локаль через `submitContact.bind(null, locale)`, а action вызывает `getTranslations({ locale, namespace })`.
-- **`.bind` делается в Server Component.** Если привязать локаль в Client Component, на Next.js 16.4 отправка без JS зависает.
+- **`.bind` делается в Server Component.** Если вызвать `.bind` в том же Client Component, где стоит `useActionState`, отправка без JS вешает сервер.
 - **Bound-аргумент приходит от клиента**, поэтому action проверяет его через `hasLocale`.
 - **Ошибка валидации возвращает введённые значения.** React сбрасывает `<form action>` после каждого action, и без `values` + `defaultValue` ввод бы стирался.
 - **Числовые лимиты в сообщениях пишутся через `plural`**, иначе получится «Минимум 2 символов».
+- **Письмо собирает `createTranslator`**, а не `getTranslations`: тот же код работает в cron и в воркере очереди.
 
 Переводы в Server Components и `generateMetadata` описаны в [03-translations.md](./03-translations.md).
 
@@ -18,29 +19,28 @@
 |---|---|
 | [src/app/[locale]/contact/page.tsx](../src/app/[locale]/contact/page.tsx) | Server Component, в слайс не входит. Привязывает локаль к action, оборачивает форму в `<ClientMessages>` |
 | [src/features/contact/api/actions.ts](../src/features/contact/api/actions.ts) | `'use server'`: `submitContact` и тип `ContactFormState` |
+| [src/features/contact/api/confirmation-email.ts](../src/features/contact/api/confirmation-email.ts) | Письмо-подтверждение на языке отправителя |
 | [src/features/contact/model/schema.ts](../src/features/contact/model/schema.ts) | Фабрика zod-схемы `buildContactSchema(t)` |
 | [src/features/contact/ui/ContactForm.tsx](../src/features/contact/ui/ContactForm.tsx) | `'use client'`: `useActionState`, поля, inline-сообщение об успехе, toast |
 | [src/features/contact/index.ts](../src/features/contact/index.ts) | Барель слайса: `ContactForm`, `submitContact`, `ContactFormState` |
 
-Слайс `features/contact` состоит из четырёх файлов. `page.tsx` лежит в `app/` и собирает их вместе. `submitContact` экспортируется из бареля, потому что привязку делает page, а не сама форма.
+`page.tsx` лежит в `app/` и собирает их вместе. `submitContact` экспортируется из бареля, потому что привязку делает page, а не сама форма.
 
 ## Локаль передаётся в action явно
 
-### Почему не «из контекста запроса»
+### Почему не из контекста запроса
 
-Раньше в шаблоне action вызывал `getTranslations('contact.errors')` без локали. Комментарий в коде обещал, что локаль определится автоматически, а прежняя версия этого документа добавляла, что Server Action выполняется «в том же request context, что и страница». Это неверно по двум причинам.
-
-**1. Root params в Server Actions недоступны.** В документации Next.js (`next-root-params.md`): «`next/root-params` can be used in Server Components. It cannot be used in Client Components, Server Actions, or Route Handlers». Без явной локали `getTranslations` попадает в ветку `if (!locale)` в [request.ts](../src/shared/i18n/request.ts) и вызывает `rootParams.locale()`. Отправка формы заканчивается HTTP 500, а в логе сервера появляется:
+**Root params в Server Actions недоступны.** В документации Next.js (`next-root-params.md`): «`next/root-params` can be used in Server Components. It cannot be used in Client Components, Server Actions, or Route Handlers». Без явной локали `getTranslations` попадает в ветку `if (!locale)` в [request.ts](../src/shared/i18n/request.ts) и вызывает `rootParams.locale()`. Отправка формы заканчивается HTTP 500, а в логе сервера появляется:
 
 ```
 Error: `import('next/root-params').locale()` was used inside a Server Action. This is not supported. Functions from 'next/root-params' can only be called in the context of a route.
 ```
 
-Ждать, что это починят, не стоит. Поддержку Next.js обещает только для Route Handlers. Остальные ограничения та же страница документации называет постоянными: «Most of these are permanent constraints of how root parameters work. The exception is Route Handlers». Причина в комментарии в исходниках Next: action не привязан к конкретному маршруту, и при вызове из разных root layout значение было бы неоднозначным. Блог next-intl пишет о планах для обоих случаев, но установленный Next говорит иначе. next-intl советует то же, что сделано здесь: «passing an explicit `locale` param at call sites, e.g. via `bind`».
+Ждать, что это изменится, не стоит: поддержку Next.js обещает только для Route Handlers, остальные ограничения та же страница называет постоянными: «Most of these are permanent constraints of how root parameters work». Action не привязан к маршруту, и при вызове из разных root layout значение было бы неоднозначным. В примерах next-intl action тоже принимает `locale` аргументом.
 
-**2. Action — это отдельный POST, и он проходит через proxy.** Даже до перехода на root params локаль action бралась не со страницы, а из заголовка, который proxy ставит на этот POST. Сценарий, проверенный в Playwright: пользователь открыл `/contact` на английском, в другой вкладке переключился на русский (cookie `NEXT_LOCALE=ru`) и отправил форму. POST на `/contact` получил 307 на `/ru/contact`, и на английской странице показались русские ошибки. С явной локалью ошибки остаются на языке страницы, которую видит пользователь.
+**Action — отдельный POST, и он проходит через proxy.** Пользователь открыл `/contact` на английском, в другой вкладке переключился на русский (cookie `NEXT_LOCALE=ru`) и отправил форму. POST клиентского роутера proxy не редиректит, а action знает свою локаль, поэтому ошибки приходят на языке страницы, которую видит пользователь: английские.
 
-Остаётся один край — тот же сценарий без JS. Браузер сам идёт за 307, и сервер рендерит `/ru/contact`: страница русская, а ошибки английские, на bound-локали `en`. Это проверено на production-сборке. Редирект бывает только у POST на страницу дефолтной локали без префикса (`as-needed`). Префиксный `/ru/contact` с cookie `uk` proxy не трогает, и ошибки приходят по-русски.
+Остаётся один край — тот же сценарий без JS. Такой POST — загрузка страницы, он получает 307 на `/ru/contact`. Браузер идёт за редиректом, и сервер рендерит `/ru/contact`: страница русская, а ошибки английские, на bound-локали `en`. Редирект бывает только у такого POST на страницу дефолтной локали без префикса (`as-needed`). Префиксный `/ru/contact` с cookie `uk` proxy не трогает, и ошибки приходят по-русски.
 
 ### Как это сделано
 
@@ -85,9 +85,18 @@ action: (state: ContactFormState, formData: FormData) => Promise<ContactFormStat
 
 ### Почему `.bind` в Server Component, а не в форме
 
-В документации Next.js написано: «`bind` works in both Server and Client Components and supports progressive enhancement». При миграции сначала так и сделали: `useLocale()` и `submitContact.bind(null, locale)` внутри `ContactForm`. С JS форма работала. Но отправка **без JS** на Next.js 16.4 вешала сервер: запрос не завершался, процесс `next-server` держал 100% CPU и после того, как клиент оборвал соединение. С `useMemo(() => submitContact.bind(...), [locale])` было то же самое. Симптом воспроизводился стабильно, причина в исходниках Next не установлена. next-intl тут ни при чём: зависание остаётся и с захардкоженной локалью вместо `useLocale()`, и с action без next-intl и zod. На минимальном приложении без next-intl условие сузилось до связки `.bind` в Client Component + `useActionState`: `.bind` в клиенте без `useActionState` и `.bind` в Server Component отвечают за ~27 мс. Та же связка виснет на Next.js 15.5.28 и 16.5.0-canary.31.
+В документации Next.js написано: «`bind` works in both Server and Client Components and supports progressive enhancement». Есть ловушка. Если `submitContact.bind(null, locale)` вызывается при рендере того же Client Component, где стоит `useActionState`, с JS форма работает, а отправка **без JS** вешает сервер: ответа нет, `next-server` занимает целое ядро CPU и не отвечает на остальные запросы. Хватает одного такого POST. Замер на Next.js 16.5.3, POST без JS. Там, где ответ 200, он приходит за 70–240 мс:
 
-Привязка в Server Component этой проблемы не имеет, и e2e-тест без JS это проверяет ([14-testing.md](./14-testing.md)). Плюс форма становится проще: она получает готовый action и не зависит от `useLocale`.
+| Где вызван `.bind` | Ответ |
+|---|---|
+| Server Component (как в шаблоне) | 200 |
+| клиентский родитель, готовый action приходит в форму пропом | 200 |
+| уровень модуля | 200 |
+| компонент с `useActionState`, в том числе через `useMemo` или `useState(() => …)` | нет ответа, соседняя страница тоже не отвечает |
+
+Причина в React. После отправки без JS `useActionState` на сервере сверяет action с присланным, а для этого ждёт Promise с привязанными аргументами. Компонент приостанавливается и рендерится заново, `.bind` создаёт новый Promise, и так без конца. `useMemo` и `useState` не спасают: при приостановке первого рендера React отбрасывает их значения. Если `.bind` стоит выше по дереву, Promise один и тот же.
+
+Привязка в Server Component проще всего: форма получает готовый action и не зависит от `useLocale`. Отправку без JS проверяет e2e ([14-testing.md](./14-testing.md)).
 
 Альтернатива из той же документации Next — скрытое поле `<input type="hidden" name="locale" value={locale} />`. Проверка в action нужна точно такая же.
 
@@ -99,7 +108,7 @@ Bound-аргументы проходят через клиент. В прере
 <input type="hidden" name="$ACTION_1:1" value="[&quot;ru&quot;,{&quot;status&quot;:&quot;idle&quot;}]"/>
 ```
 
-Любой может отправить POST с другим значением. Без проверки строка уйдёт в ``import(`./messages/${locale}.json`)`` в `request.ts`. Бандлер ограничивает такой импорт файлами из `messages/`, так что чужие файлы не прочитать, но неизвестная локаль даёт 500 вместо ответа формы. Шаблон в этом случае откатывается на `defaultLocale`: форма отвечает, просто по-английски.
+Любой может отправить POST с другим значением. Без проверки строка уйдёт в ``import(`./messages/${locale}.json`)`` в [load-messages.ts](../src/shared/i18n/load-messages.ts). Бандлер ограничивает такой импорт файлами из `messages/`, так что чужие файлы не прочитать, но неизвестная локаль даёт 500 («Cannot find module './messages/xx.json'») вместо ответа формы. Шаблон в этом случае откатывается на `defaultLocale`: форма отвечает, просто по-английски.
 
 То же правило действует для любой локали «снаружи»: из bound-аргумента, скрытого поля, БД, query или заголовка.
 
@@ -114,10 +123,12 @@ export function buildContactSchema(t: ContactErrorsT) {
   return z.object({
     email: z
       .string()
+      .trim()
       .min(1, t('emailRequired'))
-      .pipe(z.email(t('emailInvalid'))),
+      .pipe(z.email({ pattern: EMAIL, error: t('emailInvalid') })),
     message: z
       .string()
+      .trim()
       .min(MESSAGE_MIN, t('messageTooShort', { min: MESSAGE_MIN }))
       .max(MESSAGE_MAX, t('messageTooLong', { max: MESSAGE_MAX })),
   })
@@ -128,6 +139,8 @@ export function buildContactSchema(t: ContactErrorsT) {
 - **`ContactErrorsT`** выводится из `getTranslations`: `Awaited<ReturnType<typeof getTranslations<'contact.errors'>>>`. Ключи и ICU-аргументы `t` внутри фабрики проверяются по `en.json` ([03-translations.md](./03-translations.md)).
 - **`z.email()` вместо `z.string().email()`.** В zod 4 метод `.email()` у строки помечен ``@deprecated Use `z.email()` instead.``
 - **Почему `.pipe`, а не цепочка.** Проверки внутри одной схемы zod выполняет все. Для пустой строки цепочка `.min(1).email()` даёт сразу две ошибки: `too_small` и `invalid_format`. `.pipe` запускает `z.email()`, только если `.min(1)` прошла. Пустое поле получает «Введи email», а `bad` получает «Введи корректный email».
+- **`EMAIL` — выражение zod с буквами любого языка.** Стандартное знает только латиницу и отказывает `user@пример.рф` и `info@пошта.укр`, даже в виде `user@xn--e1afmkfd.xn--p1ai`, который отправляет Chromium. Если почтовый провайдер требует домен в ASCII, переведи его через `domainToASCII` из `node:url`.
+- **`.trim()` стоит до лимитов**, иначе сообщение из десяти пробелов проходит. Перенос строки из `<textarea>` браузер присылает двумя символами, CRLF. `readText` в [actions.ts](../src/features/contact/api/actions.ts) возвращает LF, и лимит видит столько же символов, сколько посетитель.
 - **Лимиты считаются в code points** (с zod 4.5). Шесть эмодзи `😀` — это 6 символов для `.min()` и `.max()`, хотя `'😀'.repeat(6).length === 12`. Если хранилище ограничивает длину в байтах или UTF-16 units, проверяй этот лимит отдельно.
 
 Action берёт первую ошибку каждого поля. `z.flattenError` группирует сообщения по полям, и они уже переведены:
@@ -168,6 +181,8 @@ const parsed = contactSchema.safeParse(values, {
         return t('messageTooLong', { max: Number(issue.maximum) })
       case 'invalid_format':
         return t('emailInvalid')
+      default:
+        return z.locales[locale]().localeError(issue)
     }
   },
 })
@@ -181,9 +196,22 @@ const parsed = contactSchema.safeParse(values, {
 | Схема на клиенте | нет: ей нужен серверный `t` | да, ту же схему можно взять для клиентской валидации |
 | Пересоздание | на каждый вызов action | один раз на модуль |
 | Параметры правил | константы передаются в `t` явно | берутся из `issue.minimum` / `issue.maximum` |
-| Что не замаплено | — | падает в английский текст zod по умолчанию, например `Invalid input: expected string, received number` |
+| Что не замаплено | — | встроенный текст zod из `default` на языке страницы. Без этой ветки — английский: `Invalid input: expected string, received number` |
 
-Для общей карты ошибок на много схем next-intl показывает хелпер `getValidationErrorMap()` с namespace `Validation`. В документации он вызывает `getTranslations('Validation')` без локали. С `next/root-params` внутри Server Action такой вызов упадёт, поэтому передай хелперу `locale` и вызывай `getTranslations({ locale, namespace: 'Validation' })`. Шаблон оставил фабрику: для одной формы она нагляднее, и каждое сообщение видно рядом со своим правилом. Если схема нужна и на клиенте или форм много, бери error map и не забудь default-ветку для незамапленных кодов.
+Для общей карты ошибок на много схем next-intl показывает хелпер `getValidationErrorMap()` с namespace `Validation`. В документации он вызывает `getTranslations('Validation')` без локали. С `next/root-params` внутри Server Action такой вызов упадёт, поэтому передай хелперу `locale` и вызывай `getTranslations({ locale, namespace: 'Validation' })`. Шаблон оставил фабрику: для одной формы она нагляднее, и каждое сообщение видно рядом со своим правилом. Если схема нужна и на клиенте или форм много, бери error map.
+
+### Встроенные локали zod
+
+В zod 4 есть готовые переводы ошибок. Годятся они только как подстраховка для правил без своего сообщения, как `default` выше или для всего разбора сразу:
+
+```ts
+// Example: the message set in the schema still wins
+schema.safeParse(values, { error: z.locales[locale]().localeError })
+```
+
+- **Не вызывай `z.config(z.locales.ru())`.** Это глобальное состояние процесса: в замере два параллельных запроса, `ru` и `uk`, оба получили украинский текст.
+- **Не показывай эти тексты вместо своих.** Они технические, и не все грамотные: ru «Слишком маленькое значение: ожидалось, что string будет иметь >=10 символов», uk «Неправильний адреса електронної пошти».
+- Ключи `z.locales` пишутся без дефиса: для `pt-BR` это `ptBR`.
 
 ## Числа в сообщениях об ошибках: только через `plural`
 
@@ -209,6 +237,53 @@ const parsed = contactSchema.safeParse(values, {
 - Строгая типизация сообщений выводит `min` как `number`. Простой `{min}` типизировался бы как строка, и `t('messageTooShort', { min: MESSAGE_MIN })` не прошёл бы `tsc`.
 
 Полноту категорий для каждой локали (ru и uk: `one`, `few`, `many`, `other`) проверяет `npm run check:translations`. Простой `{min}` вместо `plural` в переводе он тоже ловит: `{min} is not declined: en uses {min, plural, …} and ru has 4 plural forms` ([scripts/check-translations.ts](../scripts/check-translations.ts)). Синтаксис plural описан в [04-icu-messages.md](./04-icu-messages.md).
+
+## Письмо на языке получателя
+
+После валидации action сохраняет обращение и отправляет подтверждение ([actions.ts](../src/features/contact/api/actions.ts)):
+
+```ts
+  try {
+    // The action runs on the server, so secrets stay on the server. In a real
+    // project add a rate limit or captcha: the address is not verified.
+    await saveMessage(parsed.data)
+  } catch (error) {
+    console.error('[contact] message not saved', error)
+    return { status: 'error', formError: t('unknown'), values }
+  }
+
+  try {
+    const email = await buildConfirmationEmail(locale, new Date())
+    await sendEmail({ to: parsed.data.email, ...email })
+  } catch (error) {
+    // The message is stored. An error here would make the visitor send it twice.
+    console.error('[contact] confirmation not sent', error)
+  }
+  return { status: 'success' }
+```
+
+Обе ошибки попадают в лог сервера: посетителю причину не показывают, и без лога сбой формы никто не заметит. `saveMessage` и `sendEmail` — заглушки: в dev они печатают обращение и письмо в консоль, в production ничего не сохраняют и не отправляют. Замени обе: пока `saveMessage` пустая, посетитель видит «получено», а обращение пропадает. Письмо собирает [confirmation-email.ts](../src/features/contact/api/confirmation-email.ts):
+
+```ts
+export async function buildConfirmationEmail(locale: Locale, receivedAt: Date) {
+  const t = createTranslator({
+    locale,
+    messages: await loadMessages(locale),
+    namespace: 'contactEmail',
+    // Nothing comes from request.ts here. Without them the date below would be
+    // in the zone of the server and in the built-in ICU style.
+    formats,
+    timeZone: TIME_ZONE,
+    // Better a failed job than an email with a message key instead of the text.
+    onError(error) {
+      throw error
+    },
+  })
+```
+
+- **Почему `createTranslator`.** `getTranslations({ locale })` работает только внутри Next.js. `createTranslator` и `loadMessages` запрос не нужен, поэтому тот же сборщик годится для cron, воркера очереди и unit-теста ([messages.test.ts](../tests/unit/messages.test.ts)).
+- **Текст сообщения в подтверждение не вставляй.** Адрес не проверен, и форма стала бы рассылать чужой текст. К тому же `t.markup` значения не экранирует.
+- **Форматы и часовой пояс, ссылки с префиксом, `lang` и `dir` письма** — в [03-translations.md](./03-translations.md#переводы-вне-nextjs).
 
 ## Состояние формы и сохранение ввода
 
@@ -249,7 +324,7 @@ const values = state.status === 'error' ? state.values : undefined
   defaultValue={values?.email}
 ```
 
-После успеха `values` равно `undefined`, и автоматический сброс сам очищает форму. Ручной `formRef.current?.reset()` больше не нужен. Тот же механизм работает без JS: сервер рендерит страницу с состоянием action, и `defaultValue` попадает прямо в HTML.
+После успеха `values` равно `undefined`, и автоматический сброс сам очищает форму. Ручной `formRef.current?.reset()` не нужен. Тот же механизм работает без JS: сервер рендерит страницу с состоянием action, и `defaultValue` попадает прямо в HTML.
 
 Пароли, токены и прочие секреты в `values` не возвращай. Ответ action уходит клиенту в RSC payload.
 
@@ -258,26 +333,54 @@ const values = state.status === 'error' ? state.values : undefined
 ```tsx
 export function ContactForm({ action }: Props) {
   const t = useTranslations('contactForm')
-  const [state, formAction, pending] = useActionState(action, INITIAL_STATE)
+  const formRef = useRef<HTMLFormElement>(null)
+  // The HTML from the server needs the bare Server Action, or the form would not
+  // work without JavaScript. The browser calls it through send().
+  const [state, formAction, pending] = useActionState(
+    typeof window === 'undefined' ? action : send,
+    INITIAL_STATE
+  )
 
-  useEffect(() => {
-    if (state.status === 'success') toast.success(t('successToast'))
-  }, [state, t])
+  async function send(previous: ContactFormState, formData: FormData): Promise<ContactFormState> {
+    try {
+      const next = await action(previous, formData)
+      if (next.status === 'success') toast.success(t('successToast'))
+      return next
+    } catch (error) {
+      unstable_rethrow(error) // redirect() and notFound() of an action
+      console.error(error)
+      return {
+        status: 'error',
+        formError: t('failed'),
+        values: {
+          email: String(formData.get('email') ?? ''),
+          message: String(formData.get('message') ?? ''),
+        },
+      }
+    }
+  }
 ```
 
 - `pending` блокирует кнопку и меняет её текст на «Отправляем…».
 - Ошибки полей связаны с инпутами через `aria-invalid` и `aria-describedby` и объявляются как `role="alert"`.
-- **Toast — в `useEffect`, а не в action.** Action выполняется на сервере и не может вызвать клиентский UI. Успех передаётся через `state`, клиент на него реагирует. Каждый ответ action — новый объект, поэтому повторная успешная отправка снова покажет toast. Рядом форма рендерит `<p role="status">` с тем же текстом: он есть и в серверном HTML, поэтому успех виден и без JS.
+- **`send` ловит ошибку самого запроса.** Он может не дойти до action: нет сети, вышел новый деплой, тело больше 1 МБ. Без `try/catch` ошибка заменила бы страницу на `error.tsx`, и текст посетителя пропал бы. `unstable_rethrow` пропускает дальше `redirect()` и `notFound()` из action. На сервере `useActionState` получает сам action: с обёрткой отправка без JS не работает.
+- **Toast — в `send`, а не в action и не в `useEffect`.** Action выполняется на сервере и не может вызвать клиентский UI. А эффекты Next.js запускает снова каждый раз, когда посетитель возвращается на страницу: она не размонтируется, а прячется ([02-app-router.md](./02-app-router.md#prefetch-optimisticrouting-и-скрытые-страницы)). Рядом форма рендерит `<p role="status">` с тем же текстом: он есть и в серверном HTML, поэтому успех виден и без JS.
+- **После ошибки фокус встаёт в первое неверное поле** (`useEffect` по `state`): заблокированная кнопка его теряет, а скринридер в поле прочитает текст ошибки.
+- **Пока action выполняется, переход по ссылке ждёт его ответа.** React объединяет незавершённые transitions. Долгую работу, например отправку письма, вынеси в очередь.
 - **`useTranslations('contactForm')` работает, потому что page оборачивает форму в `<ClientMessages namespaces={['contactForm']}>`.** Корневой layout отдаёт клиенту только namespace `error` ([03-translations.md](./03-translations.md)). Если забыть обёртку, next-intl на клиенте пишет `MISSING_MESSAGE` в консоль, и e2e-фикстура валит тест.
 - **Строки формы вынесены в отдельный namespace `contactForm`**: подписи, плейсхолдеры, кнопка, toast. Namespace `contact` (заголовок, вступление, `errors`) нужен только на сервере. Ошибки action возвращает уже переведёнными, поэтому `contact.errors` на клиент не уходит. e2e проверяет, что `/ru/contact` отдаёт клиенту `contactForm`, но не `contact`.
 
 `<Toaster />` стоит в корневом layout [src/app/[locale]/layout.tsx](../src/app/[locale]/layout.tsx), один на всё приложение:
 
 ```tsx
-<Toaster position="top-right" richColors containerAriaLabel={t('notifications')} />
+<Toaster
+  position={TEXT_DIRECTION[locale] === 'rtl' ? 'top-left' : 'top-right'}
+  richColors
+  containerAriaLabel={t('notifications')}
+/>
 ```
 
-Подпись landmark-региона уведомлений переводится на сервере (`getTranslations('common')`) и уходит пропом. Без неё на `/ru` и `/uk` регион назывался бы английским «Notifications». Переведённую строку передаём пропом, поэтому namespace `common` на клиент не попадает. Направление текста sonner берёт из `<html dir>` сам.
+Подпись landmark-региона уведомлений переводится на сервере (`getTranslations('common')`) и уходит пропом. Без неё на `/ru` и `/uk` регион назывался бы английским «Notifications». Переведённую строку передаём пропом, поэтому namespace `common` на клиент не попадает. Направление текста sonner берёт из `<html dir>` сам, а позиция у него физическая, поэтому для RTL её зеркалит layout.
 
 **Смена языка при показанной ошибке.** next-intl предупреждает: сообщение из action может остаться на старом языке, если пользователь переключил локаль. По документации next-intl, с сегментом `[locale]` это решается автоматически: смена языка — это навигация на URL другой локали. Если локаль не в маршруте, сбрасывай состояние формы через `key={locale}`.
 
@@ -289,36 +392,50 @@ export function ContactForm({ action }: Props) {
 <form ... action="" encType="multipart/form-data" method="POST">
 ```
 
-Служебные скрытые поля `$ACTION_*` содержат id action и bound-аргументы. POST уходит на текущий URL (`/uk/contact`), сервер выполняет action и рендерит страницу заново с его состоянием. Ошибки приходят на языке страницы, введённые значения сохраняются через `defaultValue`. e2e-тесты с `javaScriptEnabled: false` проверяют текст ошибки на языке страницы и inline-сообщение об успехе. Сохранение ввода без JS они не проверяют: это проверено вручную на production-сборке, в HTML ответа поле приходит с `value="bad"`.
+Служебные скрытые поля `$ACTION_*` содержат id action и bound-аргументы. POST уходит на текущий URL (`/uk/contact`), сервер выполняет action и рендерит страницу заново с его состоянием. Ошибки приходят на языке страницы, введённые значения сохраняются через `defaultValue`. e2e-тесты с `javaScriptEnabled: false` проверяют текст ошибки на языке страницы, сохранение введённых значений и inline-сообщение об успехе.
 
 `noValidate` на форме отключает встроенную проверку браузера: её подсказки показываются на языке браузера, а не страницы. С `noValidate` все ошибки приходят с сервера, на языке страницы, одинаково с JS и без.
 
 Чего без JS нет:
 
 - **toast** — он рендерится только на клиенте. Успех без JS подтверждает inline-сообщение `<p role="status">` из `state.status === 'success'`: оно попадает в серверный HTML. Это проверяет e2e-тест «success is confirmed inline (no toast without JS)»;
-- **`pending`** — кнопка не блокируется, и повторную отправку ничто не останавливает.
+- **`pending`** — кнопка не блокируется, и повторную отправку ничто не останавливает;
+- **локализованной 404 из action** — `notFound()` (и `forbidden()`) без JS показывает английскую корневую 404 ([09-error-pages.md](./09-error-pages.md#notfound-в-server-action)). Отказ возвращай через `formError`.
 
 ## Route Handlers
 
-Root params там тоже недоступны: поддержка в Next.js только запланирована («Support for this API in Route Handlers is planned for a future version of Next.js» — из текста ошибки). Кроме того, matcher в [src/proxy.ts](../src/proxy.ts) исключает `/api`, так что proxy не согласует для таких запросов локаль. `getTranslations('ns')` без явной локали в Route Handler падает с 500, так же как в Server Action.
+Root params там тоже недоступны, но поддержка запланирована. Поэтому локаль берётся из запроса, проверяется и передаётся явно. Рабочий пример — RSS-лента для каждой локали, [blog/rss.xml/route.ts](../src/app/[locale]/blog/rss.xml/route.ts):
 
-Локаль передаёт клиент: в query, теле запроса, через cookie `NEXT_LOCALE` или `Accept-Language`. Её нужно проверить и передать явно. Пример по документации next-intl:
+```ts
+export function generateStaticParams() {
+  return routing.locales.map((locale) => ({ locale }))
+}
+
+export async function GET(_request: Request, { params }: RouteContext<'/[locale]/blog/rss.xml'>) {
+  const { locale } = await params
+  if (!hasLocale(routing.locales, locale)) notFound()
+
+  const t = await getTranslations({ locale, namespace: 'blog' })
+  const tSite = await getTranslations({ locale, namespace: 'site' })
+```
+
+- **Без явной локали** `getTranslations('blog')` останавливает сборку, а в обработчике, который выполняется по запросу, даёт 500: «used `import('next/root-params').locale()` inside a Route Handler. Support for this API in Route Handlers is planned for a future version of Next.js».
+- **`generateStaticParams` нужен свой.** Route Handler лежит вне `[locale]/layout.tsx`, и список локалей оттуда на него не действует. С ним ленты помечены `●` и отдаются из кеша, без него маршрут `ƒ` и собирается на каждый запрос.
+- **Неизвестную локаль отсекает `hasLocale`**: `/xx/blog/rss.xml` отвечает 404.
+
+Почему адрес ленты всегда с префиксом и как её находят читалки — в [07-metadata-seo.md](./07-metadata-seo.md#rss-лента-для-каждой-локали).
+
+У обработчика в `app/api/` локали в пути нет, и proxy такие запросы не трогает. Её передаёт клиент: в query, теле запроса, через cookie `NEXT_LOCALE` или `Accept-Language`. Правило то же:
 
 ```ts
 // Example: app/api/hello/route.ts
-import { NextResponse } from 'next/server'
-import { hasLocale } from 'next-intl'
-import { getTranslations } from 'next-intl/server'
-
-import { routing } from '@/shared/i18n/routing'
-
 export async function GET(request: Request) {
   const locale = new URL(request.url).searchParams.get('locale')
   if (!hasLocale(routing.locales, locale)) {
-    return NextResponse.json({ error: 'Invalid locale' }, { status: 400 })
+    return Response.json({ error: 'Invalid locale' }, { status: 400 })
   }
   const t = await getTranslations({ locale, namespace: 'contact' })
-  return NextResponse.json({ title: t('title') })
+  return Response.json({ title: t('title') })
 }
 ```
 
@@ -327,12 +444,12 @@ export async function GET(request: Request) {
 | Сценарий | Что использовать |
 |---|---|
 | Форма или мутация из своего UI | Server Action |
-| Внешний клиент: мобильное приложение, webhook, другой сервис | Route Handler |
+| Внешний клиент: мобильное приложение, RSS-читалка, webhook, другой сервис | Route Handler |
 | Смена языка пользователя после логина | Server Action + `cookies().set()` + `redirect({ href, locale })`, см. [13-locale-persistence.md](./13-locale-persistence.md) |
 
 ## Что добавить в реальном проекте
 
-- **Side effect.** Замени `await new Promise((resolve) => setTimeout(resolve, 500))` в `actions.ts` на отправку письма, запись в БД или постановку задачи в очередь. Action выполняется на сервере, поэтому ключи и строки подключения в бандл не попадут.
+- **Side effects.** Замени в `actions.ts` обе заглушки: `saveMessage` — на запись в БД, CRM или письмо команде, `sendEmail` — на своего провайдера или постановку в очередь. Action выполняется на сервере, поэтому ключи и строки подключения в бандл не попадут.
 - **Авторизацию — внутри каждого action.** Документация Next.js: «you should still treat Server Actions as reachable via direct POST requests and verify authentication and authorization inside each one».
 - **Защиту от спама** (rate limit, капча вроде Turnstile или hCaptcha) — тоже в action, до валидации. Сообщения об отказе переводятся тем же `t`.
 - **Сохранение языка пользователя** при логине или в профиле — [13-locale-persistence.md](./13-locale-persistence.md).
@@ -341,7 +458,7 @@ export async function GET(request: Request) {
 
 1. Сигнатура action: `(locale: string, prevState, formData)`. Первая строка — `hasLocale(routing.locales, locale) ? locale : routing.defaultLocale` (или ошибка, если для тебя так правильнее).
 2. Внутри action — только `getTranslations({ locale, namespace })` и `getFormatter({ locale })`. Без явной локали action упадёт на `next/root-params`.
-3. Привязка — в Server Component: `<Form action={action.bind(null, await getLocale())} />`. Клиентская форма принимает action пропом.
+3. Привязка — в Server Component: `<Form action={action.bind(null, await getLocale())} />`. Клиентская форма принимает action пропом и сама `.bind` не вызывает.
 4. Сообщения валидации — фабрикой схемы или error map. Числа в них — через `plural` с полным набором категорий каждой локали.
 5. В ветке ошибки возвращай введённые значения и рендери их через `defaultValue`.
 6. Оберни форму в `<ClientMessages namespaces={[...]}>` с namespace, который она читает на клиенте.

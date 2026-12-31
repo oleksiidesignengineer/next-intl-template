@@ -38,7 +38,7 @@ export default defineConfig({
   ],
   webServer: {
     command: `npx next start -p ${PORT}`,
-    url: `http://localhost:${PORT}/about`,
+    url: `http://localhost:${PORT}/`,
     reuseExistingServer: process.env.PW_REUSE_SERVER === '1',
   },
 })

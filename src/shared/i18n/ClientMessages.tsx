@@ -17,7 +17,7 @@ type Namespace = keyof Messages
  *   </ClientMessages>
  *
  * Rendered from a Server Component, NextIntlClientProvider still inherits
- * locale, timeZone, now and formats from src/shared/i18n/request.ts. Only
+ * locale, timeZone and formats from src/shared/i18n/request.ts. Only
  * `messages` is replaced: nested providers do NOT merge messages with the
  * parent, so list every namespace the subtree needs.
  */
