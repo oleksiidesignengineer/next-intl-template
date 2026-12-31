@@ -36,8 +36,11 @@ export async function buildConfirmationEmail(locale: Locale, receivedAt: Date) {
     // t.markup doesn't escape values: escape user input before passing it here.
   })
 
+  // Twice, because some webmail clients drop <html> and <body>.
+  const lang = `lang="${locale}" dir="${TEXT_DIRECTION[locale]}"`
+
   return {
     subject: t('subject'),
-    html: `<!doctype html><html lang="${locale}" dir="${TEXT_DIRECTION[locale]}"><body>${body}</body></html>`,
+    html: `<!doctype html><html ${lang}><body><div ${lang}>${body}</div></body></html>`,
   }
 }

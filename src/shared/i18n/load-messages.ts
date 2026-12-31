@@ -10,13 +10,15 @@ function isDictionary(value: unknown): value is Dictionary {
 
 /**
  * Deep-merge translation dictionaries: values from `override` win, but any key
- * missing there falls back to `base`. Recurses into nested namespaces so the
+ * missing or empty there falls back to `base`. Recurses into nested namespaces so the
  * fallback is PER-KEY, not per-namespace — a shallow `{ ...base, ...override }`
  * would drop sibling keys whenever a namespace is only partially translated.
  */
 export function mergeMessages(base: Dictionary, override: Dictionary): Dictionary {
   const result: Dictionary = { ...base }
   for (const [key, value] of Object.entries(override)) {
+    // Translation services can export an untranslated string as ''.
+    if (value === '' && key in base) continue
     const baseValue = result[key]
     result[key] =
       isDictionary(baseValue) && isDictionary(value) ? mergeMessages(baseValue, value) : value
@@ -26,7 +28,7 @@ export function mergeMessages(base: Dictionary, override: Dictionary): Dictionar
 
 /**
  * Load messages for `locale`, falling back to the default locale for any key
- * the target locale is missing. So a key present in en.json but absent from
+ * the target locale is missing or has as an empty string. So a key present in en.json but absent from
  * ru.json renders its English text on /ru instead of the raw key path.
  *
  * next-intl does NOT perform cross-locale fallback on its own (it loads only

@@ -1,6 +1,6 @@
 # Страницы ошибок и 404
 
-Внутри локали страницы 404 и ошибок переведены и выводятся с шапкой. Запрос без локали и ошибку root layout показывает английский фолбэк: переводов там нет.
+Внутри локали страницы 404 и ошибок переведены и выводятся с шапкой. Запрос без локали получает английскую 404. Ошибка root layout показывается без шапки, но на языке страницы.
 
 | Файл | Что ловит | Язык |
 |---|---|---|
@@ -8,7 +8,7 @@
 | [`src/app/[locale]/[...rest]/page.tsx`](../src/app/[locale]/[...rest]/page.tsx) | любой путь внутри локали, для которого нет маршрута (`/ru/foo`), и превращает его в `notFound()` | — |
 | [`src/app/not-found.tsx`](../src/app/not-found.tsx) | `notFound()` из `request.ts`: в `[locale]` попало значение, которое не локаль (`/api/foo`, `/unknown.txt`) | английский, `lang="en"` |
 | [`src/app/[locale]/error.tsx`](../src/app/[locale]/error.tsx) | ошибки рендера страниц и вложенных layout | язык локали |
-| [`src/app/global-error.tsx`](../src/app/global-error.tsx) | ошибки в root layout `[locale]/layout.tsx` | английский |
+| [`src/app/global-error.tsx`](../src/app/global-error.tsx) | ошибки в root layout `[locale]/layout.tsx` | язык локали из URL, без шапки |
 
 ## Какой URL куда попадает
 
@@ -206,10 +206,18 @@ export default function ErrorBoundary({ error, retry }: Pick<ErrorInfo, 'error' 
 - Файл **заменяет** root layout, пока активен, поэтому рендерит свои `<html>`/`<body>`.
 - Глобальные стили не подключаются, поэтому стили инлайновые.
 - `metadata` и `generateMetadata` не поддерживаются, потому что это Client Component. Заголовок вкладки задаёт React `<title>`, без него он был бы пустым.
-- next-intl недоступен: `NextIntlClientProvider` живёт в том самом layout, который упал. Поэтому текст на английском. `retry` и `ErrorInfo` такие же, как в `error.tsx`.
+- `useTranslations` здесь не работает: `NextIntlClientProvider` живёт в том самом layout, который упал. Поэтому тексты лежат прямо в файле, в `TEXT` с типом `Record<Locale, …>`: новая локаль без них — ошибка типов.
+- Язык известен из URL. `useParams` отдаёт сегмент `[locale]`, `hasLocale` проверяет его, для неизвестного значения остаётся `defaultLocale`:
+
+  ```tsx
+    const { locale: param } = useParams<{ locale?: string }>()
+    const locale = hasLocale(routing.locales, param) ? param : routing.defaultLocale
+    const text = TEXT[locale]
+  ```
+- `retry` и `ErrorInfo` такие же, как в `error.tsx`.
 - `role="alert"` стоит по той же причине, что в `error.tsx`: страница меняется без загрузки, и скринридер иначе промолчит.
 
-e2e ([forms-errors.spec.ts](../tests/e2e/forms-errors.spec.ts)) вызывает `global-error` без правки кода: `document.cookie` в тесте бросает ошибку, а next-intl пишет cookie внутри transition переключателя языка, который стоит в root layout. Проверяется английский текст, `lang="en"`, заголовок вкладки и возврат страницы по «Try again».
+e2e ([forms-errors.spec.ts](../tests/e2e/forms-errors.spec.ts)) вызывает `global-error` без правки кода: переключатель языка стоит в root layout, а `document.cookie` в тесте бросает ошибку на второй записи. Её next-intl делает внутри transition переключателя, и только такая ошибка доходит до границы: первая запись идёт в обработчике клика. Проверяется русский текст на `/ru/o-nas`, `lang="ru"`, заголовок вкладки и возврат страницы по «Попробовать снова».
 
 ## Логирование
 
@@ -308,6 +316,6 @@ const t = await getTranslations('error')
 3. Добавь `src/app/not-found.tsx` со своими `<html lang>`/`<body>` и `<title>` элементом. Он безопасен, только пока есть catch-all из шага 2.
 4. На страницы со slug поставь `ensureStatic = 'navigation'`, а их `generateMetadata` для неизвестного slug пусть возвращает `title` страницы 404.
 5. Добавь `[locale]/error.tsx` с `Pick<ErrorInfo, 'error' | 'retry'>`. Его namespace должен быть в провайдере root layout.
-6. Добавь `global-error.tsx` без next-intl, со своими `<html>`/`<body>`, `<title>` и инлайновыми стилями.
+6. Добавь `global-error.tsx` со своими `<html>`/`<body>`, `<title>` и инлайновыми стилями. Впиши в `TEXT` тексты на своих языках.
 7. Если переходишь со старого Next.js, переименуй `unstable_retry` в `retry`. Там, где нужен повторный запрос, замени `reset` на `retry`.
 8. Перенеси e2e-проверки: 404 из [routing.spec.ts](../tests/e2e/routing.spec.ts), граница ошибок и `retry` из [forms-errors.spec.ts](../tests/e2e/forms-errors.spec.ts). Как устроены тесты, описано в [14-testing.md](./14-testing.md).

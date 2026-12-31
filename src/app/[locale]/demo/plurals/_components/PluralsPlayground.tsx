@@ -73,15 +73,15 @@ export function PluralsPlayground() {
 
       <ul className="space-y-3 text-lg">
         <li>
-          <span className="text-xs text-gray-500 block">plural</span>
+          <span className="text-xs text-gray-500 block">{'plural'}</span>
           <span data-testid="items">{t('items', { count })}</span>
         </li>
         <li>
-          <span className="text-xs text-gray-500 block">interpolation</span>
+          <span className="text-xs text-gray-500 block">{'interpolation'}</span>
           {t('greeting', { name })}
         </li>
         <li>
-          <span className="text-xs text-gray-500 block">rich text</span>
+          <span className="text-xs text-gray-500 block">{'rich text'}</span>
           {t.rich('terms', {
             // A query string still gets the localized pathname: /ru/o-nas?ref=terms.
             link: (chunks) => (
@@ -93,7 +93,7 @@ export function PluralsPlayground() {
           })}
         </li>
         <li>
-          <span className="text-xs text-gray-500 block">select</span>
+          <span className="text-xs text-gray-500 block">{'select'}</span>
           {t('role', { role })}
         </li>
       </ul>

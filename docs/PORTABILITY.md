@@ -36,11 +36,13 @@ npm install -D @playwright/test @next/env                # e2e, if you take them
 
 Копируй с сохранением путей. Если в проекте нет FSD, сначала посмотри раздел [«Проект без FSD»](#проект-без-fsd).
 
-**Проект без `src/`** (так `create-next-app` создаёт его по умолчанию, с алиасом `@/*` → `./*`). Клади `shared/`, `features/`, `proxy.ts` и `global.d.ts` в корень, рядом с `app/`. Импорты `@/shared/...` и `./shared/...` заработают без правок. Префикс `src/` убери в четырёх местах:
+**Проект без `src/`** (так `create-next-app` создаёт его по умолчанию, с алиасом `@/*` → `./*`). Клади `shared/`, `features/`, `proxy.ts` и `global.d.ts` в корень, рядом с `app/`. Импорты `@/shared/...` и `./shared/...` заработают без правок. Префикс `src/` убери здесь:
 
 - `next.config.ts` — `requestConfig` и `createMessagesDeclaration`;
 - `.gitignore` — путь к `*.d.json.ts`;
-- `scripts/check-translations.ts` — импорт `routing` и `MESSAGES_DIR`;
+- `scripts/check-translations.ts` — импорты `formats` и `routing`, `MESSAGES_DIR`;
+- `playwright.config.ts` — импорт `routing`;
+- `eslint.config.mjs` — `files` и `ignores` правила `no-restricted-syntax`: с чужим путём оно молча ничего не проверяет;
 - `tests/` — импорты `../../src/...` в `tests/unit` и `tests/e2e` и путь `src/proxy.ts` в `tests/unit/proxy-matcher.test.ts`.
 
 Не заводи `src/app` рядом с корневым `app/`.
@@ -115,7 +117,7 @@ export default withNextIntl(nextConfig)
    - `generateStaticParams` по `routing.locales`;
    - `generateMetadata` с `metadataBase: SITE_URL` и шаблоном title. Статический `export const metadata` удали: экспортировать оба сразу нельзя;
    - `<html lang dir>` из `getLocale()` и `TEXT_DIRECTION`;
-   - `subsets` шрифта под свои языки: `create-next-app` пишет только `latin`;
+   - `subsets` шрифта под свои языки: `create-next-app` пишет только `latin`. Для второго шрифта (арабский, иврит, греческий…) возьми из [globals.css](../src/shared/styles/globals.css) и правило для `body` и `[lang]` вместе с `--font-text` ([10-faq.md](./10-faq.md#как-добавить-новую-локаль));
    - `<ClientMessages namespaces={['error']}>` вокруг дерева: клиенту уходит только namespace `error`.
 
    Потом **удали `app/layout.tsx`**. Пока он существует, корневой layout — он, `[locale]` не root param: `next typegen` генерирует `next/root-params` без экспортов («No root params detected»), а `next build` падает на `request.ts` с `Export locale doesn't exist in target module` ([02-app-router.md](./02-app-router.md)).
@@ -125,7 +127,7 @@ export default withNextIntl(nextConfig)
    - [`[locale]/not-found.tsx`](../src/app/[locale]/not-found.tsx) — локализованная 404, Server Component;
    - [`[locale]/[...rest]/page.tsx`](../src/app/[locale]/[...rest]/page.tsx) — превращает неизвестный URL внутри локали в `notFound()`. Без него свой `<html>` в `app/not-found.tsx` ломает гидрацию;
    - [`app/not-found.tsx`](../src/app/not-found.tsx) — английская 404 для запросов без локали (`/api/foo`, `/unknown.txt`), со своими `<html>`/`<body>`;
-   - [`[locale]/error.tsx`](../src/app/[locale]/error.tsx) и [`app/global-error.tsx`](../src/app/global-error.tsx) — проп `retry`. Он стабилен с Next.js 16.3, а `unstable_retry` удалён без алиаса, так что старые error boundary с ним падают `TypeError` при нажатии на кнопку.
+   - [`[locale]/error.tsx`](../src/app/[locale]/error.tsx) и [`app/global-error.tsx`](../src/app/global-error.tsx) — проп `retry`. Он стабилен с Next.js 16.3, а `unstable_retry` удалён без алиаса, так что старые error boundary с ним падают `TypeError` при нажатии на кнопку. В `global-error.tsx` впиши в `TEXT` тексты для каждой своей локали: провайдера над ним нет, а без записи упадёт `tsc`.
 
    Если в проекте уже есть catch-all (например, страницы из CMS в `app/[...slug]`), перенеси его под `[locale]`. `[...rest]` тогда не нужен: для неизвестного slug вызывай `notFound()` в самом catch-all и поставь на него `ensureStatic` и `instant`, как на страницу со slug. Подробнее — [09-error-pages.md](./09-error-pages.md).
 
@@ -144,11 +146,13 @@ export default withNextIntl(nextConfig)
 - **Server Components** (большинство): `getTranslations('ns')` в async-компонентах, `useTranslations('ns')` в не-async. Сообщения остаются на сервере.
 - **Client Components** получают только то, что им передали. Layout отдаёт клиенту лишь `error`. Островок страницы оборачивай в `<ClientMessages namespaces={['ns']}>`. Если нужна пара строк, проще передать переведённый текст пропом: так сделаны `LangSwitcher` и `ErrorTrigger`. Вложенный провайдер **заменяет** `messages`, а не сливает их ([03-translations.md](./03-translations.md)).
 - ICU: плюралы с полными CLDR-категориями для каждой локали (для `ru`/`uk` это `one`/`few`/`many`/`other`). Числа выводи через `#` внутри `plural` или через `{n, number}`, чтобы они форматировались по локали ([04-icu-messages.md](./04-icu-messages.md)). `npm run check:translations` ловит расхождения ключей, аргументов, тегов и plural-категорий.
+- Что ещё не перенесено, покажет ESLint: правило `no-restricted-syntax` в [eslint.config.mjs](../eslint.config.mjs) находит текст, написанный прямо в JSX и в `aria-label`, `alt`, `placeholder`, `title`. Строки внутри `{…}` оно не видит, их ищи сам.
 
 ## 7. Навигация
 
 - Замени `next/link` на [`@/shared/ui/Link`](../src/shared/ui/Link.tsx) в локализованных страницах. `href` указывай канонический (`/about`), без префикса: префикс и `pathnames` подставятся сами.
 - `useRouter`, `usePathname`, `redirect`, `permanentRedirect`, `getPathname` бери из `@/shared/i18n/navigation`. `useParams`, `useSearchParams` и `notFound` остаются из `next/navigation`. Это закреплено ESLint: `no-restricted-imports` в [eslint.config.mjs](../eslint.config.mjs) запрещает `next/link` и `useRouter`/`usePathname`/`redirect`/`permanentRedirect` из `next/navigation`. Перенеси правило вместе с ядром.
+- `redirect` и `useRouter` принимают только маршруты из `pathnames`. Любой другой внутренний путь передавай через `internalHref`: `router.push(internalHref('/blog?page=2'))`. Путь от посетителя (`?returnTo=…`) сначала проверь: `internalHref` меняет только тип и пропустит внешний адрес.
 - Захардкоженные URL с префиксом (`/ru/...`) замени на канонические. Абсолютные URL для внешних сервисов, писем и metadata строй через `localizePath` + `absoluteUrl`.
 - Переключатель языка: [06-navigation.md](./06-navigation.md).
 
@@ -174,16 +178,17 @@ Server Action, который вызывает `getTranslations('ns')` без л
 
 ## 10. Проверки и CI
 
-- [scripts/check-translations.ts](../scripts/check-translations.ts) переносится как есть, если ядро лежит в `src/shared/i18n`. Иначе поправь импорт `routing` и `MESSAGES_DIR`.
-- [tests/unit](../tests/unit): `href.test.ts` и `proxy-matcher.test.ts` переносятся как есть, из `messages.test.ts` — блок про fallback. В `localize-path.test.ts`, `check-translations.test.ts` и `i18n-types.ts` подставь свои пути, ключи и локаль. `feed.test.ts` нужен вместе с RSS. Письмо, `contact-schema.test.ts` и `contact-form.test.tsx` относятся к демо-форме. Тесты идут на `node:test` через `tsx --test`, без сборки и браузера.
-- [playwright.config.ts](../playwright.config.ts) переносится как есть. Браузеры ставит `npx playwright install`.
+- [scripts/check-translations.ts](../scripts/check-translations.ts) переносится как есть, если ядро лежит в `src/shared/i18n`. Иначе поправь импорты `formats` и `routing` и `MESSAGES_DIR`.
+- [tests/unit](../tests/unit): `href.test.ts`, `proxy-matcher.test.ts` и `check-translations.test.ts` (у него свои словари) переносятся как есть, из `messages.test.ts` — блок про fallback. В `localize-path.test.ts` и `i18n-types.ts` подставь свои пути, ключи и локаль. `feed.test.ts` нужен вместе с RSS. Письмо, `contact-schema.test.ts` и `contact-form.test.tsx` относятся к демо-форме. Тесты идут на `node:test` через `tsx --test`, без сборки и браузера.
+- [playwright.config.ts](../playwright.config.ts) переносится как есть, если ядро лежит в `src/shared/i18n`: язык браузера он берёт из `routing.defaultLocale`. Браузеры ставит `npx playwright install`.
 - [tests/e2e](../tests/e2e) написаны под маршруты и тексты шаблона, целиком они не переносятся. Возьми:
-  - [fixtures.ts](../tests/e2e/fixtures.ts) как есть: тест падает на любой ошибке в консоли (гидрация, клиентский `MISSING_MESSAGE`) и на 404 любого запроса, кроме самого документа;
+  - [fixtures.ts](../tests/e2e/fixtures.ts) как есть: тест падает на любой ошибке в консоли (гидрация, клиентский `MISSING_MESSAGE`) и на 404 любого запроса, кроме самого документа. Там же `PAGES` — список страниц из манифеста сборки, по три на маршрут и локаль, так что твои страницы попадут в него сами. Маршруту без `generateStaticParams` нужен отдельный тест;
+  - из [i18n.spec.ts](../tests/e2e/i18n.spec.ts) — обход `PAGES` в начале файла: статус, `<html lang>`, консоль и ширина 360 px на каждой странице;
   - из [routing.spec.ts](../tests/e2e/routing.spec.ts) — группы «locale detection and prefixes» и «404s», с заменой `/blog` на свою страницу и без проверок шапки;
-  - из [seo.spec.ts](../tests/e2e/seo.spec.ts) — тесты OG-картинки и `robots.txt`. Остальные бери как образец, с адресами своих страниц. Тест «defensive headers» проверяет `headers()` и `poweredByHeader` из [next.config.ts](../next.config.ts) шаблона.
+  - из [seo.spec.ts](../tests/e2e/seo.spec.ts) — тесты OG-картинки и `robots.txt` и два теста, которые сверяют sitemap со страницами («every URL answers 200…», «every indexable page…»). Остальные бери как образец, с адресами своих страниц. Тест «defensive headers» проверяет `headers()` и `poweredByHeader` из [next.config.ts](../next.config.ts) шаблона.
 
-  `next build` проверяет типы и в `tests/`: спек, который ссылается на демо-namespace (`i18n.spec.ts`), остановит сборку.
-- [.github/workflows/ci.yml](../.github/workflows/ci.yml): `check:translations` → lint → `typecheck` → build → `npm test` (unit, затем e2e против production-сборки), с `SITE_URL` в env.
+  `next build` проверяет типы и в `tests/`: тест, который ссылается на демо-namespace (`i18n-types.ts`, `contact-form.test.tsx`), остановит сборку.
+- [.github/workflows/ci.yml](../.github/workflows/ci.yml): `check:translations` → lint → `typecheck` → build → `npm test` (unit, затем e2e против production-сборки), с `SITE_URL` в env. Проверка переводов идёт с `--allow-missing`: недостающий перевод — замечание, а не ошибка. Перед релизом запускай её без флага.
 - [.github/dependabot.yml](../.github/dependabot.yml) переносится как есть. Правило для `typescript` нужно, пока typescript-eslint и eslint-config-next не принимают TypeScript 7 (сейчас оба требуют `<6.1.0`), правило для `@types/node` — пока в `engines` указана не последняя версия Node.js.
 - Подробности — [14-testing.md](./14-testing.md).
 - С проектом работают AI-агенты — перенеси в свой `AGENTS.md` разделы про next-intl из [AGENTS.md](../AGENTS.md) шаблона. Блоки `nextjs-agent-*` ведёт сам `next dev`.
@@ -231,20 +236,21 @@ Server Action, который вызывает `getTranslations('ns')` без л
 - `src/proxy.ts` и `src/global.d.ts` — относительные импорты `./shared/i18n/...`;
 - `next.config.ts` — `requestConfig` и `createMessagesDeclaration`;
 - `.gitignore` — путь к `*.d.json.ts`;
-- `scripts/check-translations.ts` — импорт `routing` и `MESSAGES_DIR`;
+- `scripts/check-translations.ts` — импорты `formats` и `routing`, `MESSAGES_DIR`;
+- `playwright.config.ts` — импорт `routing`;
 - `tests/` — относительные импорты `../../src/...`; `tests/unit/proxy-matcher.test.ts` читает `src/proxy.ts` по пути;
 - импорты `@/shared/...` внутри скопированных файлов.
 
 Этого хватает: проект с такой раскладкой собирается и проходит `typecheck`, `lint`, `check:translations` и unit-тесты.
 
-В `no-restricted-imports` ([eslint.config.mjs](../eslint.config.mjs)) две части: `paths` запрещают `next/link` и навигацию из `next/navigation` (шаг 7, нужны и без FSD), `patterns` — границы FSD-слайсов. Без FSD переноси только `paths`.
+В `no-restricted-imports` ([eslint.config.mjs](../eslint.config.mjs)) две части: `paths` запрещают `next/link` и навигацию из `next/navigation` (шаг 7, нужны и без FSD), `patterns` — границы FSD-слайсов. Без FSD переноси только `paths` и правило `no-restricted-syntax` (шаг 6).
 
 ## Не переносить: демо
 
 Эти файлы существуют, чтобы показать паттерны. В реальный проект их не копируют:
 
 - `src/entities/post/` — захардкоженный блог; `src/features/contact/` — демо-форма (Server Action + zod) и письмо-подтверждение. Как паттерн смотри [12-server-actions.md](./12-server-actions.md).
-- `src/widgets/site-header/` — демо-шапка. Полезна как пример, как передать `LangSwitcher` подписи пропами.
+- `src/widgets/site-header/` — демо-шапка. Полезна как пример, как передать `LangSwitcher` подписи пропами и отметить открытую страницу в меню (`NavLink.tsx`).
 - `src/app/[locale]/{about,blog,contact,demo}/`, их `_components/` и `blog/rss.xml/`.
 - Namespace демо в `messages/*.json`: `home`, `about`, `plurals`, `formats`, `errorsDemo`, `blog`, `contact`, `contactForm`, `contactEmail`, `header`.
 - Спеки `tests/e2e/*.spec.ts` — по списку из [шага 10](#10-проверки-и-ci).

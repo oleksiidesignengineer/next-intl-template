@@ -27,10 +27,11 @@
 
 В карте только `/about`. Остальные страницы (`/`, `/blog`, `/blog/[slug]`, `/contact`, `/demo/*`) в ней не перечислены. Документация next-intl прямо разрешает так делать в runtime: «Unknown routes will be passed through as-is, but will receive relevant locale prefixes in case of absolute pathnames». Так и есть: HTML `/ru/o-nas` содержит `<a href="/ru/blog">` и `<a href="/ru/demo/plurals">`.
 
-**Это осознанное отступление от дефолта.** В примере конфигурации next-intl и в официальных example-приложениях при включённом `pathnames` перечислены все маршруты, включая одинаковые (`'/': '/'`, `'/blog': '/blog'`). Причина в типах: «the navigation APIs are strictly typed and only allow routes specified in the `pathnames` config». Для неизвестных маршрутов документация предлагает отключать проверку типов «on a case-by-case basis». Шаблон отключает её централизованно, в двух местах:
+**Это осознанное отступление от дефолта.** В примере конфигурации next-intl и в официальных example-приложениях при включённом `pathnames` перечислены все маршруты, включая одинаковые (`'/': '/'`, `'/blog': '/blog'`). Причина в типах: «the navigation APIs are strictly typed and only allow routes specified in the `pathnames` config». Для неизвестных маршрутов документация предлагает отключать проверку типов «on a case-by-case basis». Шаблон отключает её централизованно, в трёх местах:
 
 - [`@/shared/ui/Link`](../src/shared/ui/Link.tsx) — обёртка с `href: string`;
-- [`localizePath`](../src/shared/i18n/navigation.ts) — `getPathname` для произвольного пути.
+- [`localizePath`](../src/shared/i18n/navigation.ts) — `getPathname` для произвольного пути;
+- [`internalHref`](../src/shared/i18n/navigation.ts) — произвольный путь для `useRouter` и `redirect`.
 
 Подробности — в [06-navigation.md](./06-navigation.md).
 
@@ -42,11 +43,10 @@
 
 1. **Опечатки в `href`.** `<Link href="/abuot">` скомпилируется. Ошибку увидишь только в runtime, в виде локализованной 404.
 2. **Типизированные `params`.** Проверка `{ pathname: '/news/[slug]', params: { slug } }` есть только для маршрутов из `pathnames`. Обёртка принимает лишь строку, поэтому путь динамического маршрута вне карты собираешь сам. В шаблоне это делает `postHref` в [posts.ts](../src/entities/post/api/posts.ts): он же кодирует slug, а страницам отдаёт готовый `post.href`.
-3. **`useRouter`, `redirect`, `getPathname` остаются строгими.** Обёртки есть только у `Link` и `getPathname` (`localizePath`). `router.push('/blog')` и `redirect({ href: '/blog', locale })` не компилируются (проверено `tsc`). Для `router.push` это TS2345 `Argument of type '"/blog"' is not assignable to parameter of type '"/about" | …'`, для `redirect` — TS2322 на поле `href`. Выходов три:
-   - каст на месте вызова: `'/blog' as never`;
-   - добавить маршрут в `pathnames` (`'/blog': '/blog'`);
-   - написать свои обёртки по образцу `localizePath`.
-4. **Query и hash в строке.** Типизированный `Link` такую строку просто не пропустит. А вот после каста next-intl ищет в `pathnames` всю строку, и `'/about?x=1'` превращается в `/ru/about?x=1` с лишним 307. В `@/shared/ui/Link` и `localizePath` это лечит разбор строки ([src/shared/lib/href.ts](../src/shared/lib/href.ts), подробности в [06-navigation.md](./06-navigation.md)). `useRouter` и `redirect` строку не разбирают. Им передавай чистый путь, а query отдельно, объектом или строкой: `{ pathname: '/about', query: 'x=1' }` (строку next-intl принимает с 4.16.0). Поля `hash` в их объектной форме нет (TS2353), а после каста `getPathname` его молча отбрасывает.
+3. **`useRouter`, `redirect`, `getPathname` остаются строгими.** `router.push('/blog')` и `redirect({ href: '/blog', locale })` не компилируются (проверено `tsc`). Для `router.push` это TS2345 `Argument of type '"/blog"' is not assignable to parameter of type '"/about" | …'`, для `redirect` — TS2322 на поле `href`. Выходов два:
+   - `internalHref`: `router.push(internalHref('/blog'))`, `redirect({ href: internalHref('/blog'), locale })`. От опечаток он не защищает, как и обёртка;
+   - добавить маршрут в `pathnames` (`'/blog': '/blog'`).
+4. **Query и hash в строке.** Типизированный `Link` такую строку просто не пропустит. А вот после каста next-intl ищет в `pathnames` всю строку, и `'/about?x=1'` превращается в `/ru/about?x=1` с лишним 307. В `@/shared/ui/Link`, `localizePath` и `internalHref` это лечит разбор строки ([src/shared/lib/href.ts](../src/shared/lib/href.ts), подробности в [06-navigation.md](./06-navigation.md)). Маршрутам из `pathnames` query можно передать и отдельно, объектом или строкой: `{ pathname: '/about', query: 'x=1' }` (строку next-intl принимает с 4.16.0). Hash у `useRouter` и `redirect` пропадает: в их объектной форме такого поля нет (TS2353), а `internalHref('/about#team')` его молча отбрасывает.
 
 **Как вернуть строгость.** Перечисли все маршруты в `pathnames`, как в документации, и импортируй `Link` прямо из `@/shared/i18n/navigation`. Обёртка тогда не нужна. Так стоит сделать, если в проекте много программной навигации (`router.push`, `redirect`) или много динамических маршрутов с локализованными сегментами: там типизированные `params` окупают бойлерплейт.
 
@@ -90,7 +90,7 @@ pathnames: {
 
 Ниже реальное поведение шаблона (production-сборка):
 
-- **URL без префикса нестабилен для конкретного пользователя.** `/about` с `Accept-Language: ru` даёт 307 → `/ru/o-nas`. `/` с `Cookie: NEXT_LOCALE=uk` даёт 307 → `/uk`. Если поделиться английской ссылкой, у человека с русским браузером она откроется по-русски. Поэтому у каждой страницы должна быть версия в каждой локали, иначе верная ссылка приведёт на 404 ([11-dynamic-routes.md](./11-dynamic-routes.md#generatestaticparams-каждой-локали--slug-всех-языков)). Googlebot `Accept-Language` не присылает и видит английскую версию.
+- **URL без префикса нестабилен для конкретного пользователя.** `/about` с `Accept-Language: ru` даёт 307 → `/ru/o-nas`. `/` с `Cookie: NEXT_LOCALE=uk` даёт 307 → `/uk`. Если поделиться английской ссылкой, у человека с русским браузером она откроется по-русски. Поэтому у каждой страницы должна быть версия в каждой локали, иначе верная ссылка приведёт на 404 ([11-dynamic-routes.md](./11-dynamic-routes.md#чужой-slug-редирект-на-свой)). Googlebot `Accept-Language` не присылает и видит английскую версию.
 - **Редирект по языку получает только загрузка страницы.** Префетчи и клики клиентского роутера остаются на языке своего URL, зачем — в [01-setup.md](./01-setup.md#7-srcproxyts).
 - **Если браузер блокирует cookie, на дефолтную локаль не перейти:** `/en/about` → `/about` → `/ru/o-nas`, как и с `localeCookie: false`. Если это важно, бери `localePrefix: 'always'` или `localeDetection: false`.
 - **Лишний префикс дефолтной локали убирается редиректом.** `/en/about` → 307 → `/about`. На document-запросе proxy заодно переписывает cookie на `en`, если она указывала на другую локаль.
@@ -115,13 +115,15 @@ pathnames: {
 Поэтому для `never` нужны ещё три правки, проверены вместе в трёх браузерах:
 
 1. В [src/proxy.ts](../src/proxy.ts) оставь `export default createMiddleware(routing)`. С `handleI18nRouting` из шаблона каждый клик открывал бы страницу дефолтной локали: `byUrl` не смотрит на cookie, а URL о языке не говорит.
-2. Меняй язык перезагрузкой. В `onChange` у `LangSwitcher` вместо `router.replace`:
+2. Меняй язык перезагрузкой. В `onClick` у `LangSwitcher` вместо всего, что идёт после `if (locale === current) return`:
 
    ```ts
    // example
-   document.cookie = `NEXT_LOCALE=${next}; path=/; samesite=lax`
+   document.cookie = `NEXT_LOCALE=${locale}; path=/; samesite=lax`
    window.location.reload()
    ```
+
+   Для работы без JS править ничего не нужно: ссылка меню ведёт на `/ru/o-nas`, proxy ставит cookie и отвечает 307 на `/o-nas`.
 3. В обёртке [`Link`](../src/shared/ui/Link.tsx) поставь `prefetch={false}`: язык может сменить и соседняя вкладка.
 
 ### Как переключиться
@@ -154,7 +156,7 @@ Google прямо советует не редиректить пользова�
 - **hreflang.** Рядом с `en` появляется `en-GB`, `x-default` не меняется.
 - **Контент.** Посты ищутся точно по локали, поэтому без доработки `/en-GB/blog` пуст, а сам пост считается непереведённым. Для варианта бери записи базового языка: в `getPosts` и `localize` ищи сначала `en-GB`, потом `en`.
 
-`TEXT_DIRECTION` и `OG_LOCALE` TypeScript потребует дополнить сам.
+`TEXT_DIRECTION`, `OG_LOCALE` и тексты в `global-error.tsx` TypeScript потребует дополнить сам.
 
 **Короткий префикс** задаёт `prefixes`:
 

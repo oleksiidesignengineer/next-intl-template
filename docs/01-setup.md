@@ -11,7 +11,7 @@ src/shared/i18n/routing.ts         локали, префиксы, pathnames —
 src/shared/i18n/request.ts         локаль из next/root-params, обработка ошибок
 src/shared/i18n/formats.ts         именованные форматы и часовой пояс, работает и вне Next.js
 src/shared/i18n/load-messages.ts   загрузка словаря с fallback на en, работает и вне Next.js
-src/shared/i18n/navigation.ts      Link, redirect, useRouter, getPathname… + localizePath
+src/shared/i18n/navigation.ts      Link, redirect, useRouter, getPathname… + internalHref, localizePath
 src/shared/i18n/messages/*.json    переводы; en.json — source of truth
 src/shared/config/site.ts          SITE_URL — канонический origin; env нужен и сборке, и серверу (см. 07)
 src/app/[locale]/layout.tsx        корневой layout (src/app/layout.tsx нет — см. 02)
@@ -29,7 +29,7 @@ npm install next-intl
 
 ## 2. `src/shared/i18n/routing.ts`
 
-Общий конфиг маршрутизации. Его импортируют proxy, навигационные API (в том числе клиентские), `scripts/check-translations.ts` (обычный Node через `tsx`), e2e-фикстуры Playwright и SEO-хелперы. Поэтому в нём нет серверных зависимостей, и добавлять их туда нельзя. Всё серверное живёт в `request.ts`.
+Общий конфиг маршрутизации. Его импортируют proxy, навигационные API (в том числе клиентские), `scripts/check-translations.ts` (обычный Node через `tsx`), конфиг и e2e-фикстуры Playwright, `global-error.tsx` и SEO-хелперы. Поэтому в нём нет серверных зависимостей, и добавлять их туда нельзя. Всё серверное живёт в `request.ts`.
 
 ```ts
 export const routing = defineRouting({
@@ -108,7 +108,7 @@ export default getRequestConfig(async ({ locale }) => {
 | Поле | В шаблоне | Зачем |
 |---|---|---|
 | `locale` | из root params или override | Валидированная локаль, тип `Locale` (см. `global.d.ts`). |
-| `messages` | `await loadMessages(locale)` | Словарь локали, наложенный на `en.json`. Ключ, которого нет в `ru.json`, показывается по-английски, а не путём `ns.key`. Сам next-intl между локалями не откатывается. Загрузчик живёт отдельно, в [load-messages.ts](../src/shared/i18n/load-messages.ts): `request.ts` вне Next.js не импортируется, а словарь нужен и письмам, и cron, и unit-тестам. Подробнее — [03-translations.md](./03-translations.md#fallback-на-defaultlocale). |
+| `messages` | `await loadMessages(locale)` | Словарь локали, наложенный на `en.json`. Ключ, которого в `ru.json` нет или у которого пустая строка, показывается по-английски, а не путём `ns.key`. Сам next-intl между локалями не откатывается. Загрузчик живёт отдельно, в [load-messages.ts](../src/shared/i18n/load-messages.ts): `request.ts` вне Next.js не импортируется, а словарь нужен и письмам, и cron, и unit-тестам. Подробнее — [03-translations.md](./03-translations.md#fallback-на-defaultlocale). |
 | `timeZone` | `TIME_ZONE` = `'Europe/Kyiv'` из [formats.ts](../src/shared/i18n/formats.ts) | Без него next-intl берёт часовой пояс сервера (`Intl.DateTimeFormat().resolvedOptions().timeZone`), а на хостинге это обычно UTC. Клиентский провайдер наследует значение с сервера. |
 | `now` | не задан | С Cache Components `now: new Date()` валит сборку: «encountered the unstable value `new Date()` while prerendering». Опорную дату для относительного времени передавай явно, «живое» время считай в клиентском островке под `<Suspense>`. Подробнее — [05-formatting.md](./05-formatting.md#относительное-время-и-now). |
 | `formats` | `formats` из того же файла (`satisfies Formats`) | Именованные форматы `short`, `long`, `withTime`, `currency`, `percent`. Имя, совпадающее со встроенным ICU-стилем, перекрывает его и в сообщениях (`{date, date, long}`). Подробнее — [05-formatting.md](./05-formatting.md). |
@@ -156,6 +156,12 @@ export const {
 ```
 
 ```ts
+type InternalHref = Parameters<typeof getPathname>[0]['href']
+
+export function internalHref(path: string): InternalHref {
+  return splitHref(path) as InternalHref
+}
+
 export function localizePath(locale: Locale, href: string): string {
   const split = splitHref(href)
   if (typeof split === 'string') {
@@ -176,8 +182,9 @@ export function localizePath(locale: Locale, href: string): string {
 | `redirect`, `permanentRedirect` | Server Components, Server Actions | Редирект на локализованный URL: `redirect({ href, locale })`. |
 | `useRouter` | Client | `router.push/replace(href, { locale })`. |
 | `usePathname` | Client | Канонический путь без префикса и без локализованного сегмента (`/about` на `/ru/o-nas`). |
+| `internalHref` | Client / Server, кроме proxy | Любой внутренний путь для `useRouter` и `redirect`, которые принимают только маршруты из `pathnames`: `router.push(internalHref('/blog?page=2'))`. Query сохраняется, hash отбрасывается. Путь от посетителя сначала проверь ([06-navigation.md](./06-navigation.md#userouter)). |
 | `getPathname` | Где угодно, кроме proxy | Путь для конкретной локали. Не добавляет `basePath`. Query принимает объектом или строкой. |
-| `localizePath` | Где угодно, кроме proxy | `getPathname` для произвольной строки, в том числе с query и hash: `localizePath('ru', '/about?tab=1#team') → '/ru/o-nas?tab=1#team'`. Каст `as never` для нетипизированного `href` собран здесь и в `@/shared/ui/Link`. |
+| `localizePath` | Где угодно, кроме proxy | `getPathname` для произвольной строки, в том числе с query и hash: `localizePath('ru', '/about?tab=1#team') → '/ru/o-nas?tab=1#team'`. Касты нетипизированного `href` есть только в `navigation.ts` и в `@/shared/ui/Link`. |
 
 `useRouter`, `usePathname`, `redirect` и `permanentRedirect` бери отсюда, а не из `next/navigation`: иначе не применятся ни `pathnames`, ни префикс. Импорт этих четырёх имён (и `next/link`) из Next.js запрещает правило ESLint `no-restricted-imports`. `useParams`, `useSearchParams` и `notFound` остаются из `next/navigation`.
 
@@ -209,7 +216,7 @@ const withNextIntl = createNextIntlPlugin({
 
 **Не включено: `experimental.messages.precompile`** (AOT-компиляция ICU-сообщений, −8,7 КБ gzip клиентского JS). Почему и как включить — в [03-translations.md](./03-translations.md#опционально-прекомпиляция-сообщений).
 
-**Монорепозиторий.** Пути плагина считаются от рабочего каталога, а не от `next.config.ts`. Запуск из корня (`next build apps/web`) падает: «`createMessagesDeclaration` points to a non-existent file: …». Собирай из каталога приложения — `npm run build -w apps/web` из корня именно это и делает. Словари могут лежать в общем пакете: в `load-messages.ts` импортируй `` `@acme/messages/${locale}.json` ``, в `global.d.ts` — тип из `@acme/messages/en.json`, а в `createMessagesDeclaration` укажи `'../../packages/messages/en.json'`. Сборка и строгие типы аргументов при этом работают. Путь к словарям поправь и в `scripts/check-translations.ts`, `tests/e2e/i18n.spec.ts` и `.gitignore`: `en.d.json.ts` появится в общем пакете.
+**Монорепозиторий.** Пути плагина считаются от рабочего каталога, а не от `next.config.ts`. Запуск из корня (`next build apps/web`) падает: «`createMessagesDeclaration` points to a non-existent file: …». Собирай из каталога приложения — `npm run build -w apps/web` из корня именно это и делает. Словари могут лежать в общем пакете: в `load-messages.ts` импортируй `` `@acme/messages/${locale}.json` ``, в `global.d.ts` — тип из `@acme/messages/en.json`, а в `createMessagesDeclaration` укажи `'../../packages/messages/en.json'`. Сборка и строгие типы аргументов при этом работают. Путь к словарям поправь и в `scripts/check-translations.ts`, `tests/unit/messages.test.ts`, `tests/e2e/i18n.spec.ts` и `.gitignore`: `en.d.json.ts` появится в общем пакете.
 
 ### Остальное в `nextConfig`
 
@@ -371,7 +378,7 @@ export const config = {
 export async function verifySession() {
   const session = (await cookies()).get('session')?.value
   // Replace with a real lookup: the cookie alone proves nothing.
-  if (session !== 'valid') redirect({ href: '/login' as never, locale: await getLocale() })
+  if (session !== 'valid') redirect({ href: internalHref('/login'), locale: await getLocale() })
   return { user: 'Alex' }
 }
 
@@ -379,7 +386,7 @@ export async function verifySession() {
 export default function AdminPage() {
   return (
     <section>
-      <h1>Admin</h1>
+      <h1>{'Admin'}</h1>
       <Suspense fallback={<p>…</p>}>
         <Dashboard />
       </Suspense>
@@ -393,7 +400,7 @@ async function Dashboard() {
 }
 ```
 
-`cookies` — из `next/headers`, `redirect` — из `@/shared/i18n/navigation`, `getLocale` — из `next-intl/server`. Учти два следствия:
+`cookies` — из `next/headers`, `redirect` и `internalHref` — из `@/shared/i18n/navigation`, `getLocale` — из `next-intl/server`. Учти два следствия:
 
 - всё, что вне `<Suspense>`, попадает в общую статическую оболочку. Личные данные рендери только после `verifySession()`;
 - `redirect()` под `<Suspense>` срабатывает, когда ответ уже начался: поддельная cookie получает 200, а на `/ru/login` уводят роутер и `<meta http-equiv="refresh">`. Настоящий 307 отдаёт только proxy.

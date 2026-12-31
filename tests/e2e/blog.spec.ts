@@ -1,4 +1,4 @@
-import { LOCALES, SITE_URL, defaultLocale, expect, test } from './fixtures'
+import { LOCALES, PRERENDERED, SITE_URL, defaultLocale, expect, switchLanguage, test } from './fixtures'
 
 // new URL() percent-encodes the Cyrillic slug the way the pages do.
 const url = (path: string) => new URL(path, SITE_URL).toString()
@@ -20,14 +20,27 @@ test.describe('posts with a slug per language', () => {
   test('the language switcher opens the slug of the chosen language', async ({ page }) => {
     // Non-ASCII slug → transliterated slug → default locale without a prefix.
     await page.goto('/ru/blog/привет-мир')
-    await page.getByRole('combobox', { name: 'Язык' }).selectOption('uk')
+    await switchLanguage(page, 'Українська')
     await expect(page).toHaveURL(/\/uk\/blog\/pryvit-svit$/)
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Привіт, світ!')
-    await page.getByRole('combobox', { name: 'Мова' }).selectOption('en')
+    await switchLanguage(page, 'English')
     await expect(page).toHaveURL(/\/blog\/hello-world$/)
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hello, world!')
     await page.waitForLoadState('networkidle')
+  })
+
+  test('the build has only the slugs of each language, the others redirect', async ({ request }) => {
+    // With every slug in every language it would grow as posts × languages².
+    // A missing one is as bad: it would be rendered on request and still answer 200.
+    const posts = (locale: string) =>
+      Object.keys(PRERENDERED).filter((path) => path.startsWith(`/${locale}/blog/`) && !path.endsWith('.xml'))
+    expect(posts('ru').sort()).toEqual(['/ru/blog/i18n-best-practices', '/ru/blog/next-intl-tips', '/ru/blog/привет-мир'])
+    // i18n-best-practices has no Ukrainian translation, the page shows the original.
+    expect(posts('uk').sort()).toEqual(['/uk/blog/i18n-best-practices', '/uk/blog/next-intl-tips', '/uk/blog/pryvit-svit'])
+    const res = await request.get('/ru/blog/pryvit-svit', { maxRedirects: 0 })
+    expect(res.status()).toBe(307)
+    expect(decodeURI(res.headers().location)).toBe('/ru/blog/привет-мир')
   })
 
   test('hreflang and canonical use the slug of each language', async ({ page }) => {

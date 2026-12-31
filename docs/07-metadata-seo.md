@@ -248,7 +248,7 @@ function entriesFor(href: LocalizedHref): MetadataRoute.Sitemap {
 
 Что важно:
 
-- В sitemap попадают только страницы, которые должны индексироваться: `STATIC_PAGES = ['/', '/about', '/blog', '/contact']` и посты из `getAllPosts()`. Демо исключены, у них `noindex`.
+- В sitemap попадают только страницы, которые должны индексироваться: `STATIC_PAGES = ['/', '/about', '/blog', '/contact']` и посты из `getAllPosts()`. Демо исключены, у них `noindex`. Новую страницу добавь в `STATIC_PAGES` или закрой через `noindex`: e2e находит пререндеренную страницу, у которой нет ни того, ни другого.
 - Посты передают карту путей (`entriesFor(getPostHrefs(post))`), поэтому у поста без украинского перевода нет ни украинского `<url>`, ни `hreflang="uk"`.
 - `sitemap.ts` лежит в корне `app/`, вне `[locale]`. Путь с точкой matcher proxy пропускает, а локаль `localizePath` получает явно. `/sitemap.xml` пререндерится при сборке (`○`). Если посты приходят из CMS через `'use cache'` с тегом, `revalidateTag` обновляет и sitemap ([11-dynamic-routes.md](./11-dynamic-routes.md#много-постов)).
 - `lastModified` не задан: у статических страниц нет дат изменения. Если даты есть (CMS), добавь их из данных. `new Date()` вместо даты ничего не говорит поисковику, а с Cache Components ещё и отключает пререндер: сборка помечает `/sitemap.xml` как `ƒ`, и каждый запрос получает новое `<lastmod>`. [Документация](https://nextjs.org/docs/app/api-reference/file-conventions/metadata/sitemap) лечит это директивой `'use cache'` с `cacheLife`.
@@ -509,6 +509,7 @@ rules: process.env.VERCEL_ENV === 'production'
 - `noindex` у всех демо-страниц и его отсутствие на `/about`;
 - `<loc>` для каждой локали в sitemap, `x-default`, отсутствие `/demo/`;
 - каждый URL из sitemap: 200 без редиректа, canonical на себя, те же hreflang, что в sitemap;
+- каждая страница сборки без `noindex` есть в sitemap;
 - `Sitemap:` и отсутствие `Disallow` в `robots.txt`, отсутствие hreflang в заголовке `Link`.
 
 [tests/e2e/blog.spec.ts](../tests/e2e/blog.spec.ts) проверяет SEO постов: hreflang и canonical со своим slug каждого языка, canonical непереведённого поста и его отсутствие в sitemap, RSS-ленту каждой локали (ссылки, даты, порядок) и ссылку на неё. [tests/unit/feed.test.ts](../tests/unit/feed.test.ts) — экранирование в RSS.

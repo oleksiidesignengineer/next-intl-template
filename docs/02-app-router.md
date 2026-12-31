@@ -63,7 +63,7 @@ declare module 'next/root-params' {
 Целиком файл не дублирую, он короткий: [src/app/[locale]/layout.tsx](../src/app/[locale]/layout.tsx). Ключевые решения:
 
 - **Локаль берётся из next-intl, а не из `params`**: `LocaleLayout({ children }: LayoutProps<'/[locale]'>)` и `const locale = await getLocale()`. `getLocale()` возвращает union `Locale` (`'en' | 'ru' | 'uk'`, выведен в [src/global.d.ts](../src/global.d.ts)), поэтому ни каст, ни `hasLocale` в layout не нужны: неизвестное значение уже отсеял `request.ts`.
-- **`<html lang={locale} dir={TEXT_DIRECTION[locale]} className={geist.variable}>`**. Направление текста задаёт `TEXT_DIRECTION` в [src/shared/config/locales.ts](../src/shared/config/locales.ts). Это `Record<Locale, 'ltr' | 'rtl'>`, поэтому новая локаль в `routing.ts` без записи там — ошибка типов. Подмножества шрифта (`subsets: ['latin', 'cyrillic']`) расширяй вместе с новыми письменностями.
+- **`<html lang={locale} dir={TEXT_DIRECTION[locale]} className={geist.variable}>`**. Направление текста задаёт `TEXT_DIRECTION` в [src/shared/config/locales.ts](../src/shared/config/locales.ts). Это `Record<Locale, 'ltr' | 'rtl'>`, поэтому новая локаль в `routing.ts` без записи там — ошибка типов. Подмножества шрифта (`subsets: ['latin', 'cyrillic']`) расширяй вместе с новыми языками. Что делать с письменностями, которых нет в Geist, — в [10-faq.md](./10-faq.md#как-добавить-новую-локаль).
 - **`generateStaticParams`** перечисляет локали для пререндеринга (см. [ниже](#generatestaticparams)).
 - **`generateMetadata`** задаёт `metadataBase: SITE_URL` и шаблон заголовка `%s | <site.name>` из namespace `site`. Остальную metadata каждая страница собирает через `buildPageMetadata`, подробнее в [07-metadata-seo.md](./07-metadata-seo.md).
 - **На клиент уходит только namespace `error`**, он нужен для `error.tsx`:
@@ -109,7 +109,7 @@ declare module 'next/root-params' {
 | Route Handler | Из `params`, URL или тела запроса, с проверкой `hasLocale`. Поддержку root params в Route Handlers Next.js планирует в будущих версиях | [blog/rss.xml/route.ts](../src/app/[locale]/blog/rss.xml/route.ts) |
 | Metadata image routes (`opengraph-image`) | Из `params`, неизвестная локаль → `notFound()`. Эти маршруты ведут себя как Route Handlers | [`[locale]/opengraph-image.tsx`](../src/app/[locale]/opengraph-image.tsx) |
 | `generateStaticParams` корневого layout | Нигде: эта функция сама перечисляет значения `[locale]` | [`[locale]/layout.tsx`](../src/app/[locale]/layout.tsx) |
-| Client Component | `useLocale()` из ближайшего `NextIntlClientProvider`. Сам `next/root-params` в клиентском коде не импортируется: это ошибка сборки | [LangSwitcher](../src/features/locale-switch/ui/LangSwitcher.tsx) |
+| Client Component | `useLocale()` из ближайшего `NextIntlClientProvider`. Сам `next/root-params` в клиентском коде не импортируется: это ошибка сборки. В `global-error.tsx` провайдера нет, там `useParams()` и `hasLocale` | [LangSwitcher](../src/features/locale-switch/ui/LangSwitcher.tsx), [global-error.tsx](../src/app/global-error.tsx) |
 | Письмо, cron, воркер очереди | Из профиля получателя. `request.ts` вне Next.js не работает, вместо него `createTranslator` и `loadMessages` ([03-translations.md](./03-translations.md#переводы-вне-nextjs)) | [confirmation-email.ts](../src/features/contact/api/confirmation-email.ts) |
 
 Забытую локаль в пререндеренном Route Handler и в `opengraph-image` ловит сборка: `` used `import('next/root-params').locale()` inside a Route Handler ``. В Server Action ошибка всплывёт только при отправке формы, ответом 500.
@@ -133,7 +133,7 @@ const t = await getTranslations({ locale, namespace: 'contact.errors' })
 
 Ещё один случай для явного override, по документации next-intl: если UI одновременно показывает сообщения **нескольких** локалей.
 
-**Вложенный `generateStaticParams`** (например, в `blog/[slug]`) к ограничениям не относится: `getLocale()` и `getTranslations('blog')` работают в нём без явной локали, Next.js вызывает функцию отдельно для каждого значения `[locale]`. Пример есть в [11-dynamic-routes.md](./11-dynamic-routes.md).
+**Вложенный `generateStaticParams`** (например, в `blog/[slug]`) к ограничениям не относится: `getLocale()` и `getTranslations('blog')` работают в нём без явной локали, Next.js вызывает функцию отдельно для каждого значения `[locale]`. Так `blog/[slug]` получает slug своего языка ([11-dynamic-routes.md](./11-dynamic-routes.md#generatestaticparams-каждой-локали--свои-slug)).
 
 ## Типы: `LayoutProps`, `PageProps` и `next typegen`
 
@@ -174,11 +174,11 @@ export function generateStaticParams() {
 
 Что ещё нужно знать:
 
-- **Вложенные сегменты возвращают только свои параметры.** `blog/[slug]` возвращает `{ slug }`, локали приходят из layout. Next.js вызывает дочерний `generateStaticParams` один раз для каждого набора параметров родителя. Какие slug отдавать, если у каждого языка они свои, — в [11-dynamic-routes.md](./11-dynamic-routes.md).
-- **Пустой список валит сборку**, даже если постов нет только в одной локали: «all `generateStaticParams` functions must return at least one result». Чем его заменить — в [11-dynamic-routes.md](./11-dynamic-routes.md#если-список-slug-зависит-от-локали).
+- **Вложенные сегменты возвращают только свои параметры.** `blog/[slug]` возвращает `{ slug }`, локали приходят из layout. Next.js вызывает дочерний `generateStaticParams` один раз для каждого набора параметров родителя. Какие slug отдавать, если у каждого языка они свои, — в [11-dynamic-routes.md](./11-dynamic-routes.md#generatestaticparams-каждой-локали--свои-slug).
+- **Пустой список валит сборку**, даже если постов нет только в одной локали: «all `generateStaticParams` functions must return at least one result». Чем его заменить — в [11-dynamic-routes.md](./11-dynamic-routes.md#пустой-список-останавливает-сборку).
 - **Route Handler и `opengraph-image` стоят вне layout**, поэтому `generateStaticParams` у них собственный. С ним RSS и OG-картинки пререндерятся (`●`).
 - **В манифесте пререндера пути внутренние**: `/ru/about`, а не `/ru/o-nas`. Локализованный URL proxy переписывает во внутренний (см. [08-pathnames.md](./08-pathnames.md)).
-- **Список не закрыт.** Значение вне него рендерится по запросу и упирается в `notFound()` — в `request.ts` для локали, в странице для slug. Экспорт `dynamicParams = false`, который закрывал бы список, с Cache Components не поддерживается.
+- **Список не закрыт.** Значение вне него рендерится по запросу. Неизвестная локаль упирается в `notFound()` в `request.ts`, неизвестный slug — в `notFound()` страницы, а slug другого языка страница редиректит на свой. Экспорт `dynamicParams = false`, который закрывал бы список, с Cache Components не поддерживается.
 - `[locale]/[...rest]` в выводе сборки помечен `◐`. Это нормально: он только вызывает `notFound()`.
 
 ## Cache Components
@@ -201,7 +201,7 @@ export function generateStaticParams() {
 | Текущее время | В `request.ts` нет `now` | `now: new Date()` валит сборку: «encountered the unstable value `new Date()` while prerendering». Относительное время — в [05-formatting.md](./05-formatting.md#относительное-время-и-now) |
 | `useNow()` в островке | `use(browser())` первой строкой, снаружи `<Suspense>` ([demo/formats](../src/app/[locale]/demo/formats/page.tsx)) | Без `<Suspense>` сборка падает: «client rendering was requested outside a Suspense boundary». Без `use(browser())` на странице с данными запроса ломается гидрация |
 | Неизвестная локаль | `notFound()` в `request.ts` и в Route Handlers | `dynamicParams = false` валит сборку: «Route segment config "dynamicParams" is not compatible with `nextConfig.cacheComponents`». То же с `dynamic`, `revalidate` и `runtime` |
-| Компонент, который читает URL | `LangSwitcher` (`usePathname`, `useParams`) в `<Suspense>` в [SiteHeader](../src/widgets/site-header/ui/SiteHeader.tsx) | Динамический маршрут без `generateStaticParams` не соберётся: «encountered URL data `usePathname()` in a Client Component outside of `<Suspense>`». На пререндеренных страницах переключатель остаётся в HTML и под `<Suspense>` |
+| Компонент, который читает URL: `usePathname`, `useParams`, `useSelectedLayoutSegment(s)` | `LangSwitcher` и `NavLink` в `<Suspense>` в [SiteHeader](../src/widgets/site-header/ui/SiteHeader.tsx) | Динамический маршрут без `generateStaticParams` не соберётся: «encountered URL data `usePathname()` in a Client Component outside of `<Suspense>`». На пререндеренных страницах такой компонент остаётся в HTML и под `<Suspense>` |
 | Шрифт OG-картинки | `'use cache'` в `loadGoogleFont` | `opengraph-image` перестаёт пререндериться (`ƒ`), и шрифт запрашивается у Google Fonts на каждый запрос картинки |
 | Кешированная функция с переводами | `getLocale()`, `getTranslations()` и `getFormatter()` внутри `'use cache'` работают | Локаль сама попадает в ключ кеша, передавать её аргументом не нужно. В `unstable_cache` она в ключ не попадает — см. [ниже](#unstable_cache-путает-языки) |
 
@@ -287,6 +287,7 @@ Next.js ждёт готовый статический результат, и 40
 **Закрыть список параметров.** `export const dynamicParams = false` в `[locale]/layout.tsx` и `opengraph-image.tsx` отвечает 404 на неизвестные локали и slug, не рендеря страницу и ничего не кешируя. Учти:
 
 - `false` в любом сегменте закрывает весь маршрут. `dynamicParams = true` в `blog/[slug]/page.tsx` его не откроет: slug вне `generateStaticParams` всё равно получит 404. С открытым списком из CMS ставь строку только в `[locale]/page.tsx`: посты вне списка рендерятся по запросу, а главная закрыта для неизвестных локалей;
+- закрытый список отвечает 404 и на slug другого языка, вместо редиректа на свой. Верни из `generateStaticParams` поста [slug всех языков](./11-dynamic-routes.md#если-у-тебя-нет-cache-components);
 - без `generateStaticParams` в layout сборка падает: «exports "dynamicParams: false" but the param "locale" is missing from the generated route params»;
 - `/unknown.txt` перестаёт попадать в `[locale]`, и маршрута для него нет. Next.js рендерит `app/not-found.tsx` внутри собственного `<html>`, вложенные `<html>`/`<body>` ломают гидрацию (ошибка видна в `next dev`). Нужен отдельный файл и флаг `experimental.globalNotFound: true` в `nextConfig` (не в `experimental` плагина next-intl):
 
@@ -311,7 +312,7 @@ Next.js ждёт готовый статический результат, и 40
   }
   ```
 
-  `app/not-found.tsx` остаётся: он обслуживает `/api/foo`.
+  `app/not-found.tsx` остаётся: он обслуживает `/api/foo`. Новый файл добавь рядом с ним в `ignores` правила `no-restricted-syntax` ([eslint.config.mjs](../eslint.config.mjs)): иначе ESLint остановится на английском тексте в JSX.
 
 **Вернуть `now: new Date()` в `request.ts`.** Сборка это разрешает, но на статической странице это время сборки. Шаблон обходится без него в обоих режимах.
 

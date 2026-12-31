@@ -18,14 +18,19 @@ import { routing } from '@/shared/i18n/routing'
  * props), so Node's and the browser's ICU data can't disagree at hydration.
  */
 function nativeName(locale: string): string {
-  const name = new Intl.DisplayNames([locale], { type: 'language' }).of(locale) ?? locale
+  // 'standard': "português (Portugal)" next to "português (Brasil)", where the
+  // default gives "português europeu".
+  const names = new Intl.DisplayNames([locale], { type: 'language', languageDisplay: 'standard' })
+  const name = names.of(locale) ?? locale
   // Many Cyrillic locales return lowercase ("русский", "українська").
   // Capitalize for selector UI conventions.
   return name.charAt(0).toLocaleUpperCase(locale) + name.slice(1)
 }
 
-export const LOCALE_NATIVE_NAMES: Record<Locale, string> = Object.fromEntries(
-  routing.locales.map((locale) => [locale, nativeName(locale)])
+// PURE: global-error.tsx takes TEXT_DIRECTION from this file into the browser. The
+// bundler can then drop the names there instead of computing them on every load.
+export const LOCALE_NATIVE_NAMES = /* @__PURE__ */ Object.fromEntries(
+  /* @__PURE__ */ routing.locales.map((locale) => [locale, nativeName(locale)])
 ) as Record<Locale, string>
 
 /**

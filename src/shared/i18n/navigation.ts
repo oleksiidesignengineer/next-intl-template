@@ -14,6 +14,20 @@ export const {
   getPathname,
 } = createNavigation(routing)
 
+type InternalHref = Parameters<typeof getPathname>[0]['href']
+
+/**
+ * Any internal path for `redirect` and `useRouter`, which accept only the routes
+ * listed in `pathnames`: router.push(internalHref('/blog?page=2')). The path is
+ * still localized: '/about?tab=1' → '/ru/o-nas?tab=1'. The #hash is dropped.
+ *
+ * It doesn't check the path. One that comes from the visitor (?returnTo=…) has to
+ * be checked first: 'https://evil.example' and '//evil.example' lead there.
+ */
+export function internalHref(path: string): InternalHref {
+  return splitHref(path) as InternalHref
+}
+
 /**
  * `getPathname` for any internal href — including routes that are not listed
  * in `pathnames` (see @/shared/ui/Link for why that map is kept minimal).

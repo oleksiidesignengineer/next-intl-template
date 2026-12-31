@@ -1,33 +1,29 @@
 import messages from '../../src/shared/i18n/messages/en.json'
 
-import { LOCALES, defaultLocale, expect, gotoBeforeHydration, test } from './fixtures'
-
-const PAGES = ['/', '/about', '/blog', '/blog/hello-world', '/blog/i18n-best-practices', '/contact', '/demo/plurals', '/demo/formats', '/demo/errors']
+import { PAGES, defaultLocale, expect, gotoBeforeHydration, switchLanguage, test } from './fixtures'
 
 // The fixture fails a test on any console error — this sweep renders every
 // page in every locale, so a Client Component reading a namespace that its
 // <ClientMessages> doesn't provide, or a hydration mismatch, fails here.
-for (const locale of LOCALES) {
-  for (const path of PAGES) {
-    test(`renders /${locale}${path} without errors`, async ({ page }) => {
-      const res = await page.goto(locale === defaultLocale ? path : `/${locale}${path === '/' ? '' : path}`)
-      expect(res?.status()).toBe(200)
-      await expect(page.locator('html')).toHaveAttribute('lang', locale)
-      await page.waitForLoadState('networkidle')
+for (const { locale, url } of PAGES) {
+  test(`renders ${url} without errors`, async ({ page }) => {
+    const res = await page.goto(url)
+    expect(res?.status()).toBe(200)
+    await expect(page.locator('html')).toHaveAttribute('lang', locale)
+    await page.waitForLoadState('networkidle')
 
-      // Translations are longer than the English text, and an RTL locale mirrors
-      // the page: neither may cause a horizontal scroll on a phone.
-      await page.setViewportSize({ width: 360, height: 740 })
-      for (const dir of ['ltr', 'rtl']) {
-        const overflow = await page.evaluate((value) => {
-          const root = document.documentElement
-          root.dir = value
-          return root.scrollWidth - root.clientWidth
-        }, dir)
-        expect(overflow, `horizontal overflow, dir=${dir}`).toBe(0)
-      }
-    })
-  }
+    // Translations are longer than the English text, and an RTL locale mirrors
+    // the page: neither may cause a horizontal scroll on a phone.
+    await page.setViewportSize({ width: 360, height: 740 })
+    for (const dir of ['ltr', 'rtl']) {
+      const overflow = await page.evaluate((value) => {
+        const root = document.documentElement
+        root.dir = value
+        return root.scrollWidth - root.clientWidth
+      }, dir)
+      expect(overflow, `horizontal overflow, dir=${dir}`).toBe(0)
+    }
+  })
 }
 
 test('a word wider than a phone is broken instead of scrolling the page', async ({ page }) => {
@@ -48,12 +44,41 @@ test('the header is mirrored in RTL', async ({ page }) => {
   await page.goto('/')
   const navIsLeftOfSwitcher = async () => {
     const nav = await page.getByRole('navigation').boundingBox()
-    const switcher = await page.getByRole('combobox').boundingBox()
+    const switcher = await page.getByRole('banner').getByRole('button').boundingBox()
     return nav!.x < switcher!.x
   }
   expect(await navIsLeftOfSwitcher()).toBe(true)
   await page.evaluate(() => (document.documentElement.dir = 'rtl'))
   expect(await navIsLeftOfSwitcher()).toBe(false)
+})
+
+test('a text in another language picks the font of its language', async ({ page }) => {
+  await page.goto('/')
+  // Hydration would put the replaced text back.
+  await page.waitForLoadState('networkidle')
+  // The rule from the guide for a new locale (docs/10-faq.md).
+  await page.addStyleTag({ content: `:lang(ar) { --font-text: 'Noto Sans Arabic' }` })
+  await page.evaluate(() => {
+    document.querySelector('main')!.innerHTML =
+      '<p lang="ar">مرحبا <span lang="en">Hello</span> <code lang="en">npm i</code></p><p lang="ar" class="font-mono">1</p>'
+  })
+  const font = (selector: string) => expect(page.locator(`main ${selector}`))
+  await font('p >> nth=0').toHaveCSS('font-family', /^"?Noto Sans Arabic/)
+  await font('span').toHaveCSS('font-family', /^"?Geist/)
+  // Code and an explicit font class keep their font.
+  await font('code').toHaveCSS('font-family', /mono/i)
+  await font('.font-mono').toHaveCSS('font-family', /mono/i)
+})
+
+test('the menu marks the open page and its section', async ({ page }) => {
+  // On /ru/o-nas the address has nothing in common with the href '/about'.
+  const cases = [['/', 'Home', 'page'], ['/ru/o-nas', 'О шаблоне', 'page'], ['/uk/blog/pryvit-svit', 'Блог', 'true']]
+  for (const [url, name, value] of cases) {
+    await page.goto(url)
+    const current = page.getByRole('navigation').locator('[aria-current]')
+    await expect(current, url).toHaveText(name)
+    await expect(current, url).toHaveAttribute('aria-current', value)
+  }
 })
 
 test.describe('messages sent to the client', () => {
@@ -66,10 +91,10 @@ test.describe('messages sent to the client', () => {
 
   test('every page ships `error` and the namespaces of its own islands', async ({ request }) => {
     const islands: Record<string, string[]> = { '/contact': ['contactForm'], '/demo/plurals': ['plurals'] }
-    for (const path of PAGES) {
-      const html = await (await request.get(`/ru${path === '/' ? '' : path}`)).text()
+    for (const { route, url } of PAGES.filter(({ locale }) => locale === defaultLocale)) {
+      const html = await (await request.get(url)).text()
       const found = (Object.keys(messages) as (keyof typeof messages)[]).filter((ns) => shipped(html, ns))
-      expect(found.sort(), path).toEqual(['error', ...(islands[path] ?? [])].sort())
+      expect(found.sort(), route).toEqual(['error', ...(islands[route] ?? [])].sort())
     }
   })
 })
@@ -77,15 +102,15 @@ test.describe('messages sent to the client', () => {
 test.describe('language switcher', () => {
   test('is server-rendered with native language names', async ({ request }) => {
     const html = await (await request.get('/uk')).text()
-    expect(html).toMatch(/<select[^>]*aria-label="Мова"/)
+    expect(html).toMatch(/<button[^>]* popoverTarget="[^>]*><span[^>]*>Мова/i)
     for (const [locale, name] of [['en', 'English'], ['ru', 'Русский'], ['uk', 'Українська']]) {
-      expect(html).toMatch(new RegExp(`<option[^>]* lang="${locale}"[^>]*>${name}</option>`))
+      expect(html).toMatch(new RegExp(`<a[^>]* lang="${locale}"[^>]*>${name}</a>`))
     }
   })
 
   test('keeps the localized pathname, multi-valued query and sets the cookie', async ({ page, context }) => {
     await page.goto('/about?tag=a&tag=b')
-    await page.getByRole('combobox', { name: 'Language' }).selectOption('ru')
+    await switchLanguage(page, 'Русский')
     await expect(page).toHaveURL(/\/ru\/o-nas\?tag=a&tag=b$/)
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('О шаблоне')
     const cookie = (await context.cookies()).find((c) => c.name === 'NEXT_LOCALE')
@@ -94,7 +119,7 @@ test.describe('language switcher', () => {
 
   test('switching to the default locale drops the prefix without errors', async ({ page }) => {
     await page.goto('/ru/o-nas')
-    await page.getByRole('combobox', { name: 'Язык' }).selectOption('en')
+    await switchLanguage(page, 'English')
     await expect(page).toHaveURL(/\/about$/)
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('About')
     // Let the router's prefetches of the header links settle — their errors
@@ -102,34 +127,79 @@ test.describe('language switcher', () => {
     await page.waitForLoadState('networkidle')
   })
 
-  test('keeps the language of the page after a reload', async ({ page }) => {
-    // Firefox restores the last choice of a form control on reload, and the
-    // switcher would take it for a choice made before hydration.
+  test('the default locale stays after a reload', async ({ page }) => {
+    // Its URL has no prefix: only the cookie keeps the proxy from sending the
+    // visitor back to /ru, the language of the first page.
     await page.goto('/ru/o-nas')
-    await page.getByRole('combobox', { name: 'Язык' }).selectOption('uk')
-    await expect(page).toHaveURL(/\/uk\/pro-nas$/)
+    await switchLanguage(page, 'English')
+    await expect(page).toHaveURL(/\/about$/)
     await page.waitForLoadState('networkidle')
     await page.reload()
+    await expect(page).toHaveURL(/\/about$/)
+    await expect(page.getByRole('button', { name: 'Language: English' })).toBeVisible()
+  })
+
+  test('works from the keyboard and changes the page only on Enter', async ({ page }) => {
+    await page.goto('/ru/o-nas')
     await page.waitForLoadState('networkidle')
+    const button = page.getByRole('button', { name: 'Язык: Русский' })
+    const link = page.getByRole('link', { name: 'Українська', exact: true })
+    await button.focus()
+    await expect(link).toBeHidden()
+    // Escape closes the menu and gives the focus back.
+    await page.keyboard.press('Enter')
+    await expect(link).toBeVisible()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('e')
+    await page.keyboard.press('Escape')
+    await expect(link).toBeHidden()
+    await expect(button).toBeFocused()
+    await expect(page).toHaveURL(/\/ru\/o-nas$/)
+
+    await page.keyboard.press('Enter')
+    // Not Tab: by default Safari skips links with it.
+    await link.focus()
+    await page.keyboard.press('Enter')
     await expect(page).toHaveURL(/\/uk\/pro-nas$/)
-    await expect(page.getByRole('combobox', { name: 'Мова' })).toHaveValue('uk')
+    // The old layout is hidden with its button, the new one takes the focus over.
+    await expect(page.getByRole('button', { name: 'Мова: Українська' })).toBeFocused()
+  })
+
+  test('takes no second choice while the first one is on its way', async ({ page }) => {
+    await page.goto('/ru/o-nas')
+    await page.waitForLoadState('networkidle')
+    let go = () => {}
+    const waiting = new Promise<void>((resolve) => (go = resolve))
+    await page.route('**/uk/**', async (route) => {
+      await waiting
+      await route.continue()
+    })
+    await switchLanguage(page, 'Українська')
+    // The old language would be ignored, and the page would still go to the new one.
+    const button = page.getByRole('button', { name: 'Язык: Русский' })
+    await expect(button).toHaveAttribute('aria-disabled', 'true')
+    await button.dispatchEvent('click')
+    await expect(page.getByRole('link', { name: 'English', exact: true })).toBeHidden()
+    go()
+    await expect(page.getByRole('button', { name: 'Мова: Українська' })).toBeVisible()
   })
 
   test('applies a language chosen before hydration', async ({ page }) => {
-    // The switcher is in the static HTML, and React doesn't replay a change made
-    // while the scripts are still loading.
+    // The menu and its links are in the static HTML and don't need the scripts.
+    // WebKit doesn't paint while they wait, so click() never sees a stable button.
     const load = await gotoBeforeHydration(page, '/about')
-    await page.getByRole('combobox', { name: 'Language' }).selectOption('uk')
+    await page.getByRole('banner').getByRole('button').dispatchEvent('click')
+    await page.getByRole('link', { name: 'Українська' }).dispatchEvent('click')
     load()
     await expect(page).toHaveURL(/\/uk\/pro-nas$/)
-    await expect(page.getByRole('combobox', { name: 'Мова' })).toHaveValue('uk')
+    await expect(page.getByRole('button', { name: 'Мова: Українська' })).toBeVisible()
   })
 
   test('replaces the history entry', async ({ page }) => {
     await page.goto('/blog')
     await page.getByRole('link', { name: 'About', exact: true }).click()
     await expect(page).toHaveURL(/\/about$/)
-    await page.getByRole('combobox', { name: 'Language' }).selectOption('ru')
+    await switchLanguage(page, 'Русский')
     await expect(page).toHaveURL(/\/ru\/o-nas$/)
     // Not /about in the language the visitor has just left.
     await page.goBack()
@@ -137,9 +207,23 @@ test.describe('language switcher', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Blog')
   })
 
+  test.describe('without JavaScript', () => {
+    test.use({ javaScriptEnabled: false })
+
+    test('is a menu of links', async ({ page }) => {
+      await page.goto('/ru/o-nas')
+      await switchLanguage(page, 'Українська')
+      await expect(page).toHaveURL(/\/uk\/pro-nas$/)
+      // The link to the default locale has the prefix /en: the proxy stores the
+      // language, or the cookie would send the visitor back.
+      await switchLanguage(page, 'English')
+      await expect(page).toHaveURL(/\/about$/)
+    })
+  })
+
   test('opens the same post under its own slug', async ({ page }) => {
     await page.goto('/blog/hello-world')
-    await page.getByRole('combobox', { name: 'Language' }).selectOption('uk')
+    await switchLanguage(page, 'Українська')
     await expect(page).toHaveURL(/\/uk\/blog\/pryvit-svit$/)
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Привіт, світ!')
   })

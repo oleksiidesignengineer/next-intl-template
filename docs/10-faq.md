@@ -19,7 +19,7 @@
 
 - [`src/app/[locale]/layout.tsx`](../src/app/[locale]/layout.tsx) — root layout, `lang` и `dir` берутся из локали;
 - [`src/app/not-found.tsx`](../src/app/not-found.tsx) — английская 404 для путей, которые matcher proxy пропускает и у которых нет локали (`/api/foo`, `/unknown.txt`). Layout над ней нет, поэтому `<html lang="en">` она рендерит сама;
-- [`src/app/global-error.tsx`](../src/app/global-error.tsx) — заменяет root layout, когда падает он сам. `NextIntlClientProvider` находится ниже, поэтому next-intl там недоступен и текст захардкожен на английском.
+- [`src/app/global-error.tsx`](../src/app/global-error.tsx) — заменяет root layout, когда падает он сам. `NextIntlClientProvider` находится ниже, поэтому `useTranslations` там не работает: язык файл берёт из URL (`useParams`), а тексты на всех языках хранит в себе.
 
 `/xx/about` ни в один корневой файл не попадает: proxy считает его путём без префикса, и запрос получает локализованную 404.
 
@@ -62,7 +62,7 @@ export default function NotFound() {
 2. **`await requestLocale`.** Этот устаревший параметр читает `headers()`. Локаль бери из аргумента `locale` (явный override) и из `rootParams.locale()`, как в [`request.ts`](../src/shared/i18n/request.ts) шаблона.
 3. **`fetch` сообщений без `'use cache'`.** Как загружать словари из CMS — [ниже](#как-подключить-переводы-из-cms-или-tms).
 
-Похожая ошибка «A required root parameter (locale) was not provided in generateStaticParams» значит, что в `[locale]/layout.tsx` нет `generateStaticParams`.
+Похожая ошибка «A required root parameter (locale) was not provided in generateStaticParams» значит, что в `[locale]/layout.tsx` нет `generateStaticParams`. А «encountered URL data `usePathname()` in a Client Component outside of `<Suspense>`» — про клиентский хук, который читает URL (`usePathname`, `useParams`, `useSelectedLayoutSegment`) на маршруте без `generateStaticParams`. Поставь такой компонент под `<Suspense>`, как `NavLink` и `LangSwitcher` в [`SiteHeader.tsx`](../src/widgets/site-header/ui/SiteHeader.tsx).
 
 Без Cache Components сборка с `cookies()`, `headers()` или `requestLocale` в конфиге проходит, но все страницы молча становятся динамическими: `ƒ` вместо `●` в выводе `next build`. Там хватает даже деструктуризации `requestLocale` без чтения. Если переносишь код со старым паттерном (`setRequestLocale` в каждой странице и `requestLocale` в `request.ts`), убери оба: с root params они не нужны.
 
@@ -154,16 +154,11 @@ Root params читаются только в Server Components и в функц�
 `usePathname` из `@/shared/i18n/navigation` возвращает канонический путь (`/about`). Для динамических маршрутов к нему нужны `params`, для сохранения query — `query`:
 
 ```tsx
-          router.replace(
-            // @ts-expect-error -- TypeScript validates that only known params
-            // are used with a given pathname. Since we're on the current route,
-            // they always match at runtime.
-            { pathname, params, query },
-            { locale: next }
-          )
+                  // @ts-expect-error -- see href
+                  router.replace({ pathname, params, query }, { locale })
 ```
 
-Полный разбор — [06-navigation.md](./06-navigation.md).
+`@ts-expect-error` нужен, потому что TypeScript не может доказать, что `params` подходят к `pathname`. Полный разбор — [06-navigation.md](./06-navigation.md).
 
 ### После переключения на язык по умолчанию — 404 префетчей в консоли
 
@@ -175,11 +170,11 @@ Root params читаются только в Server Components и в функц�
 
 ### `/about?tab=1` ведёт на `/ru/about?tab=1` вместо `/ru/o-nas?tab=1`
 
-next-intl сопоставляет с `pathnames` только pathname. Строка с query или hash не совпадает с ключом `/about`, и маппинг пропускается. [`@/shared/ui/Link`](../src/shared/ui/Link.tsx) и `localizePath` раскладывают такую строку в объект `{ pathname, query, hash }` через `splitHref` из [`shared/lib/href.ts`](../src/shared/lib/href.ts). В `router.push`/`redirect` из `@/shared/i18n/navigation` передавай объект сам: `{ pathname: '/about', query: 'tab=1' }`. `query` может быть и строкой без `?`, и объектом.
+next-intl сопоставляет с `pathnames` только pathname. Строка с query или hash не совпадает с ключом `/about`, и маппинг пропускается. [`@/shared/ui/Link`](../src/shared/ui/Link.tsx) и `localizePath` раскладывают такую строку в объект `{ pathname, query, hash }` через `splitHref` из [`shared/lib/href.ts`](../src/shared/lib/href.ts). Для `router.push` и `redirect` из `@/shared/i18n/navigation` то же делает `internalHref('/about?tab=1')` оттуда же. `#hash` при этом отбрасывается. Адрес от посетителя (`?returnTo=…`) `internalHref` не проверяет, проверь его сам до вызова.
 
 ### Почему `LangSwitcher` не использует `useSearchParams`
 
-На пререндеренной странице `useSearchParams` переводит клиентское дерево до ближайшего `<Suspense>` в клиентский рендер. Переключатель в шапке обёрнут в `<Suspense>`, поэтому сборка прошла бы, но `<select>` пропал бы из статического HTML. Query нужен только в момент смены, поэтому [`LangSwitcher`](../src/features/locale-switch/ui/LangSwitcher.tsx) читает `window.location.search` в `onChange`.
+На пререндеренной странице `useSearchParams` переводит клиентское дерево до ближайшего `<Suspense>` в клиентский рендер. Переключатель в шапке обёрнут в `<Suspense>`, поэтому сборка прошла бы, но меню языков пропало бы из статического HTML, а с ним и смена языка без JS. Query нужен только в момент смены, поэтому [`LangSwitcher`](../src/features/locale-switch/ui/LangSwitcher.tsx) читает `window.location.search` в `onClick`.
 
 ### Язык не запоминается после перезапуска браузера, а `/` уводит на прошлый язык
 
@@ -192,7 +187,7 @@ next-intl сопоставляет с `pathnames` только pathname. Стр�
 
 ### Почему в переключателе нет флагов
 
-Флаг обозначает страну, а не язык: 🇬🇧 не подходит англоязычным из США, Канады или Австралии. Поэтому [`LOCALE_NATIVE_NAMES`](../src/shared/config/locales.ts) показывает каждый язык на нём самом («English», «Русский», «Українська»), как портал wikipedia.org. Имена вычисляет `Intl.DisplayNames`, и для любой новой локали они получаются автоматически. Считаются они на сервере и приходят в `LangSwitcher` пропами. Так ICU-данные Node и браузера не могут разойтись при гидрации.
+Флаг обозначает страну, а не язык: 🇬🇧 не подходит англоязычным из США, Канады или Австралии. Поэтому [`LOCALE_NATIVE_NAMES`](../src/shared/config/locales.ts) показывает каждый язык на нём самом («English», «Русский», «Українська»), как портал wikipedia.org. Имена вычисляет `Intl.DisplayNames`, и для любой новой локали они получаются автоматически. С `languageDisplay: 'standard'` регион стоит в скобках: «Português (Portugal)», «Deutsch (Österreich)». У `zh-Hans` получается «中文（简体）» вместо привычного «简体中文»: такое имя допиши в `LOCALE_NATIVE_NAMES` вручную. Считаются они на сервере и приходят в `LangSwitcher` пропами. Так ICU-данные Node и браузера не могут разойтись при гидрации.
 
 ## Даты и время
 
@@ -311,7 +306,8 @@ export async function loadMessages(locale: Locale): Promise<Messages> {
 - [`src/global.d.ts`](../src/global.d.ts): `Messages: typeof common & typeof contact` из `import type common from './shared/i18n/messages/en/common.json'` и остальных файлов;
 - [`next.config.ts`](../next.config.ts): `createMessagesDeclaration` принимает массив путей ко всем `en/*.json`;
 - [`.gitignore`](../.gitignore): маска `messages/*.d.json.ts` не видит подпапок, замени на `messages/**/*.d.json.ts`, а старый `en.d.json.ts` удали: пока он лежит на диске, tsc не заметит импортов удалённого `en.json`;
-- [`scripts/check-translations.ts`](../scripts/check-translations.ts): `loadLocale` читает `${locale}.json` — научи его собирать каталог;
+- [`scripts/check-translations.ts`](../scripts/check-translations.ts): `loadLocale` читает `${locale}.json` — научи его собирать каталог. Если каталога нет, пусть читает файл, как сейчас: так лежат словари в его unit-тесте;
+- [`tests/unit/messages.test.ts`](../tests/unit/messages.test.ts): импортирует `messages/${locale}.json` — укажи файл, в котором лежит `notFound`;
 - [`tests/e2e/i18n.spec.ts`](../tests/e2e/i18n.spec.ts): импортирует `en.json` ради первых ключей namespace'ов — собери объект из новых файлов.
 
 ### Как подключить переводы из CMS или TMS?
@@ -353,7 +349,9 @@ async function getCachedMessages(locale: Locale) {
 - Без `'use cache'` сборка падает: «encountered uncached or runtime data». С ним все страницы остаются статическими.
 - Срок кеша словаря становится сроком каждой страницы: с `cacheLife('hours')` сервер отвечает `Cache-Control: s-maxage=3600, stale-while-revalidate=82800`.
 - Чтобы новый перевод не ждал час, CMS дёргает webhook — Route Handler, который проверяет секрет и вызывает `revalidateTag('messages', 'max')`. Проверено: первый запрос после него ещё получает старый текст, следующий — новый. Если CMS в этот момент лежит, посетители продолжают видеть старые страницы с `200`.
-- Тип `Messages` выводится из локального `en.json`. Держи выгрузку из CMS в репозитории как контракт и гоняй по ней `check:translations`, иначе ключи и ICU-аргументы никто не проверит.
+- Тип `Messages` выводится из локального `en.json`. Держи выгрузку из CMS в репозитории как контракт и гоняй по ней `check:translations`, иначе ключи и ICU-аргументы никто не проверит. Другую папку и её локали передай аргументами, исходная — первой: `npm run check:translations -- ./export en ru uk`.
+- Выгружай из TMS вложенный JSON. Плоский ключ `"home.title"` next-intl не найдёт, проверка сообщит `a dot in the key`.
+- Непереведённые строки Lokalise по умолчанию выгружает пустыми, и вместо них покажется английский текст. Crowdin по умолчанию подставляет исходный текст: такой пропуск проверка не заметит.
 - Не глотай ошибку CMS: лучше упавшая сборка, чем сайт с ключами вместо текста.
 
 **Контент страниц** (статьи, товары) не смешивай с UI-строками. Страница читает локаль через `getLocale()` и передаёт её источнику данных. В шаблоне источник — заглушка [`entities/post`](../src/entities/post/api/posts.ts):
@@ -369,24 +367,24 @@ async function getCachedMessages(locale: Locale) {
 
 ### Как добавить новую локаль?
 
-Короткий чек-лист есть в [AGENTS.md](../AGENTS.md), полный — в [15-production-checklist.md](./15-production-checklist.md#7-новая-локаль). На чём легко споткнуться:
+Все шаги по порядку — в [AGENTS.md](../AGENTS.md#добавление-новой-локали), проверка перед релизом — в [15-production-checklist.md](./15-production-checklist.md#7-новая-локаль). Здесь — подробности о шрифтах, на них споткнуться легче всего.
 
-1. **[`routing.ts`](../src/shared/i18n/routing.ts).** Добавь код в `locales`. Для каждого маршрута из `pathnames` нужна запись для новой локали. Тип там `Partial`, поэтому tsc об этом не напомнит, а без записи локаль получит внутренний путь `/de/about`.
-2. **`messages/<code>.json`.** `npm run check:translations` сверит ключи, ICU-аргументы и теги, а также plural-категории CLDR именно этой локали. В рантайме недостающие ключи подставятся из `en`, но CI на расхождении упадёт. Исключение — вариант исходного языка (`en-GB` рядом с `en`): в его файле хватит отличий.
-3. **`npm run typecheck`** потребует направление текста в [`TEXT_DIRECTION`](../src/shared/config/locales.ts) и код в [`OG_LOCALE`](../src/shared/seo/og-locale.ts): это `Record<Locale, …>`. Переводы постов не обязательны, пост без перевода покажется на языке оригинала.
-4. **Шрифты.** `Geist({ subsets: ['latin', 'cyrillic'] })` в `[locale]/layout.tsx`: добавь нужный subset (например, `latin-ext` для польского или чешского). Греческого, арабицы, иврита и CJK в Geist нет, для них нужен второй шрифт. Подключи его с `preload: false` (`subsets` тогда не нужны) и поставь первым для своей локали в `globals.css`:
+- **Шрифт страниц.** `Geist({ subsets: ['latin', 'cyrillic'] })` в `[locale]/layout.tsx`: добавь нужный subset (например, `latin-ext` для польского или чешского). Арабицы, иврита, греческого, тайского и деванагари в Geist нет, для них нужен второй шрифт. Подключи его с `preload: false` (`subsets` тогда не нужны) и поставь первым для своего языка в `globals.css`:
 
-   ```css
-   /* example */
-   :root:lang(ar) {
-     --font-geist-sans: var(--font-noto-arabic);
-   }
-   ```
+  ```css
+  /* example */
+  :lang(ar) {
+    --font-text: var(--font-noto-arabic);
+  }
+  ```
 
-   Дописать его в `font-family` после Geist недостаточно. next/font ставит за Geist запасной `Geist Fallback`, это `local("Arial")`, а в Arial есть арабица, иврит и греческий: до второго шрифта очередь не дойдёт. Проверь в DevTools: Computed → Rendered Fonts.
-5. **Шрифт OG-картинки.** Нехватку букв сборка ловит не всегда. Google Fonts отвечает `400`, только если в шрифте нет ни одного символа текста. Есть хотя бы пробел или латинское название — файл придёт, а недостающие буквы `next/og` молча возьмёт из другого шрифта обычным начертанием (арабский текст вместо этого роняет сборку, см. ниже). Поэтому в `opengraph-image.tsx` передай шрифт нужной письменности и посмотри на картинку глазами.
+  `:root` здесь не нужен: `globals.css` задаёт `font-family` каждому элементу с `lang`, и правило действует ещё и на арабский текст внутри английской страницы.
 
-Ничего не нужно делать с `Locale` в `global.d.ts`, `LOCALE_NATIVE_NAMES`, `generateStaticParams`, hreflang, sitemap и `LOCALES` в [`tests/e2e/fixtures.ts`](../tests/e2e/fixtures.ts): всё это выводится из `routing.locales`. Название языка из `Intl.DisplayNames` проверь глазами.
+  Дописать шрифт в `font-family` после Geist недостаточно. next/font ставит за Geist запасной `Geist Fallback`, это `local("Arial")`, а в Arial есть арабица, иврит и греческий: до второго шрифта очередь не дойдёт. Проверь в DevTools: Computed → Rendered Fonts.
+- **Японский и китайский — без `next/font`.** Их знаков в Geist нет, и браузер сам берёт системный шрифт по `lang` (проверено на macOS). С Noto Sans JP и Noto Sans Arabic через `next/font` CSS каждой страницы вырос с 4,7 до 39,8 КБ gzip: 137 правил `@font-face` вместо 6, и почти все — японские.
+- **Шрифт OG-картинки.** Нехватку букв сборка ловит не всегда. Google Fonts отвечает `400`, только если в шрифте нет ни одного символа текста. Есть хотя бы пробел или латинское название — файл придёт, а недостающие буквы `next/og` молча возьмёт из другого шрифта обычным начертанием (арабский текст вместо этого роняет сборку, см. ниже). Поэтому в `opengraph-image.tsx` передай шрифт нужной письменности и посмотри на картинку глазами.
+
+Ничего не нужно делать с `Locale` в `global.d.ts`, `generateStaticParams`, hreflang, sitemap и `LOCALES` в [`tests/e2e/fixtures.ts`](../tests/e2e/fixtures.ts): всё это выводится из `routing.locales`. `LOCALE_NATIVE_NAMES` тоже, но название языка проверь глазами.
 
 ### Как поддержать RTL (арабский, иврит)?
 
@@ -397,7 +395,8 @@ async function getCachedMessages(locale: Locale) {
 3. Иконки направления (стрелки «назад/вперёд») отрази по горизонтали через `rtl:-scale-x-100`, как стрелку «←» в [`blog/[slug]/page.tsx`](../src/app/[locale]/blog/[slug]/page.tsx). `rtl:rotate-180` переворачивает и по вертикали, поэтому несимметричную иконку он исказит.
 4. Шрифт с нужной письменностью. У `next/font/google` есть, например, `Noto_Sans_Arabic` и `Noto_Sans_Hebrew`. Как его подключить, показано [выше](#как-добавить-новую-локаль).
 5. Сторонние виджеты с физической позицией. Sonner берёт направление текста из `<html dir>` сам, но `position="top-right"` — это буквально справа, и в RTL toast закрыл бы начало навигации. Поэтому layout ставит `top-left` для RTL-локалей.
-6. Блоки на другом языке — письма, посты без перевода — получают собственные `lang` и `dir`, как в [`blog/[slug]/page.tsx`](../src/app/[locale]/blog/[slug]/page.tsx).
+6. Блоки на другом языке — письма, посты без перевода — получают собственные `lang` и `dir`, как в [`blog/[slug]/page.tsx`](../src/app/[locale]/blog/[slug]/page.tsx). По `lang` блок получит и свой шрифт: арабский на английской странице, английский на арабской.
+7. Поля форм, образец — [`ContactForm`](../src/features/contact/ui/ContactForm.tsx). Email, телефон и URL набирают слева направо на любом языке: ставь им `dir="ltr"`, а `rtl:text-right` оставит текст у правого края. Свободный текст пусть берёт направление от самого себя: `not-placeholder-shown:[unicode-bidi:plaintext]` на `<textarea>`. `dir="auto"` не подходит: арабский плейсхолдер уехал бы влево.
 
 **OG-картинка — отдельная история.** `next/og` не поддерживает bidi: слова идут слева направо, а с Geist и Noto Sans Arabic сборка на арабской фразе падает. IBM Plex Sans Arabic и Cairo её не роняют, но порядок слов не чинят. Для RTL-локали возьми готовый PNG: рецепт и подробности — в [07-metadata-seo.md](./07-metadata-seo.md#opengraph-картинка-для-каждой-локали).
 
@@ -418,7 +417,7 @@ async function getCachedMessages(locale: Locale) {
 
 Псевдолокализация меняет видимый текст каждого сообщения: `Hello` → `⟦Héllö⟧`. Так находятся:
 
-- хардкод, который не прошёл через `t()` (текст без `⟦⟧`);
+- хардкод, который не прошёл через `t()` (текст без `⟦⟧`). ESLint ловит его только прямо в JSX, строк внутри `{…}` он не видит ([14-testing.md](./14-testing.md));
 - обрезанный текст (пропала `⟧`);
 - склейка переводов конкатенацией (`⟦…⟧⟦…⟧` подряд вместо одного сообщения с аргументом).
 

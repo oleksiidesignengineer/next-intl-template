@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+
 import { test as base, expect, type Page } from '@playwright/test'
 
 import { routing } from '../../src/shared/i18n/routing'
@@ -13,6 +15,31 @@ export const LOCALES = routing.locales
 
 /** Served without a prefix (`as-needed`). */
 export const { defaultLocale } = routing
+
+/** What `next build` has pre-rendered: { '/ru/about': { srcRoute: '/[locale]/about', … } }. */
+export const PRERENDERED: Record<string, { routeType: string; srcRoute: string }> = JSON.parse(
+  readFileSync('.next/prerender-manifest.json', 'utf-8')
+).routes
+
+/**
+ * Every pre-rendered page in every locale, so a new page is covered without
+ * touching tests. Of a route with parameters (blog/[slug]) up to three pages.
+ * A route without generateStaticParams isn't pre-rendered: test it on its own.
+ */
+export const PAGES = LOCALES.flatMap((locale) => {
+  const own = Object.entries(PRERENDERED).filter(
+    ([url, { routeType }]) => routeType === 'page' && url.split('/')[1] === locale
+  )
+  return [...Map.groupBy(own, ([, { srcRoute }]) => srcRoute.replace('/[locale]', '') || '/')].flatMap(
+    ([route, pages]) => pages.slice(0, 3).map(([url]) => ({ locale, route, url }))
+  )
+})
+
+// The manifest is internal to Next.js: if its format changes, every loop over
+// PAGES would pass without opening a single page.
+for (const locale of LOCALES) {
+  if (!PAGES.some((page) => page.locale === locale)) throw new Error(`No pre-rendered pages for "${locale}"`)
+}
 
 /**
  * Every test fails on console errors and uncaught page errors. That covers
@@ -59,6 +86,12 @@ export async function gotoBeforeHydration(page: Page, url: string) {
   })
   await page.goto(url, { waitUntil: 'commit' })
   return load
+}
+
+/** Picks a language in the switcher of the header, by its native name. */
+export async function switchLanguage(page: Page, name: string) {
+  await page.getByRole('banner').getByRole('button').click()
+  await page.getByRole('link', { name, exact: true }).click()
 }
 
 export { expect }

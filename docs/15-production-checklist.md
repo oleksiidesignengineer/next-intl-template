@@ -25,8 +25,9 @@
 - [ ] **Клиент получает только те сообщения, которые нужны странице.** Layout отдаёт на клиент только namespace `error` (для `error.tsx`). Клиентский островок страница оборачивает в `<ClientMessages namespaces={['contactForm']}>` ([contact/page.tsx](../src/app/[locale]/contact/page.tsx)). У клиентского компонента свой namespace, а серверные строки страницы (`contact`) на клиент не уходят. Если строк всего пара, передай готовый текст пропом. Вложенный провайдер **заменяет** `messages` родителя, а не дополняет их, поэтому перечисляй все namespace поддерева. Подробнее в [03-translations.md](./03-translations.md).
 - [ ] **Забытый на клиенте namespace ловит e2e.** Fixture роняет тест на любую ошибку в консоли, в том числе на `MISSING_MESSAGE`, на необработанное исключение и на 404 любого запроса, кроме самого документа на 404-страницах. Статические проверки этого не видят: `check:translations` и `tsc` молчат, а `next build` только печатает `MISSING_MESSAGE` в лог и завершается успешно. Отдельный клиентский компонент проверяет и unit-тест с `NextIntlClientProvider`, без сборки ([contact-form.test.tsx](../tests/unit/contact-form.test.tsx)).
 - [ ] **ICU-аргументы строго типизированы, а `next typegen` выполняется в CI.** Для этого нужны `createMessagesDeclaration` в [next.config.ts](../next.config.ts), `allowArbitraryExtensions` в tsconfig и `*.d.json.ts` в `.gitignore`. На чистом checkout сгенерированных файлов нет, поэтому скрипт выглядит так: `"typecheck": "next typegen && tsc --noEmit --incremental false"`. Без `next typegen` `tsc` падает на `LayoutProps`/`PageProps`, а `en.json` получает рыхлые типы, и неверные ICU-аргументы молча проходят.
-- [ ] **В CI идут `check:translations`, `lint`, `typecheck`, `build` и `test`** ([ci.yml](../.github/workflows/ci.yml)). `npm test` запускает unit-тесты (`test:unit`, node:test без сборки) и e2e против production-сборки (`test:e2e`). `check:translations` проверяет паритет ключей и типов значений, синтаксис ICU, аргументы и вид их значения, склонение по числу, ключи `select`, теги, пустые строки и plural-категории CLDR каждой локали. Неиспользуемые ключи он не ищет, это умеет `eloqnt lint`. В CI запускай его с `--strict`, иначе пропавший перевод — только предупреждение. Конфиг и сравнение — в [14-testing.md](./14-testing.md#eloqnt-lint--официальная-опция).
-- [ ] **`MISSING_MESSAGE` в проде считается багом, а не шумом.** Ключи, которых нет в активной локали, `loadMessages` ([load-messages.ts](../src/shared/i18n/load-messages.ts)) уже подставляет из `en.json`. Значит, до `onError` доходит только ключ, которого нет и в `en.json`, то есть опечатка или динамический ключ.
+- [ ] **В CI идут `check:translations`, `lint`, `typecheck`, `build` и `test`** ([ci.yml](../.github/workflows/ci.yml)). `npm test` запускает unit-тесты (`test:unit`, node:test без сборки) и e2e против production-сборки (`test:e2e`). `check:translations` проверяет паритет ключей и типов значений, синтаксис ICU, имена форматов, аргументы и вид их значения, склонение по числу, ключи `select`, теги, пустые строки и plural-категории CLDR каждой локали. В CI он идёт с `--allow-missing`: пропущенный перевод — замечание, а не ошибка. `lint` заодно находит текст, вписанный прямо в JSX. Неиспользуемые ключи `check:translations` не ищет, это умеет `eloqnt lint`. Конфиг и сравнение — в [14-testing.md](./14-testing.md#eloqnt-lint--официальная-опция).
+- [ ] **Все переводы на месте.** Перед релизом запусти `npm run check:translations` без `--allow-missing`: он упадёт на каждом пропущенном, лишнем и пустом переводе ([14-testing.md](./14-testing.md#перевод-отстаёт---allow-missing)).
+- [ ] **`MISSING_MESSAGE` в проде считается багом, а не шумом.** Пропущенный или пустой перевод `loadMessages` ([load-messages.ts](../src/shared/i18n/load-messages.ts)) уже заменяет текстом из `en.json`. Значит, до `onError` доходит только ключ, которого нет и в `en.json`, то есть опечатка или динамический ключ.
 
 ## 4. Cookie, CDN и кеш
 
@@ -40,8 +41,8 @@
 ## 5. SEO
 
 - [ ] **`generateMetadata` каждой индексируемой страницы возвращает `buildPageMetadata({ href, title, description })`.** Хелпер собирает canonical, hreflang с `x-default`, OpenGraph, Twitter и og:image нужной локали ([metadata.ts](../src/shared/seo/metadata.ts)). Он закрывает две ловушки. Страница без своего `openGraph` наследует объект layout: если og:title задан в layout, у всех страниц он будет заголовком главной, и ни у одной не будет своих og:url и og:locale. Страница со своим `openGraph` заменяет объект layout целиком и теряет og:image из file convention. Подробнее в [07-metadata-seo.md](./07-metadata-seo.md).
-- [ ] **Новая страница добавлена в `STATIC_PAGES` в [sitemap.ts](../src/app/sitemap.ts).** Динамические страницы добавляются через `entriesFor`, как посты блога. На каждую пару «страница × локаль» получается свой `<url>`.
-- [ ] **Ссылка на пост на одном языке открывается браузером на другом.** Proxy уводит `/blog/hello-world` из русского браузера на `/ru/blog/hello-world`. Если slug у языков разные, `generateStaticParams` отдаёт slug всех языков, а страница редиректит чужой на свой. Непереведённый пост показывает оригинал с `canonical` на него, а не 404. Подробнее в [11-dynamic-routes.md](./11-dynamic-routes.md).
+- [ ] **Новая страница добавлена в `STATIC_PAGES` в [sitemap.ts](../src/app/sitemap.ts).** Динамические страницы добавляются через `entriesFor`, как посты блога. На каждую пару «страница × локаль» получается свой `<url>`. Забытую страницу без `noindex` найдёт e2e.
+- [ ] **Ссылка на пост на одном языке открывается браузером на другом.** Proxy уводит `/blog/hello-world` из русского браузера на `/ru/blog/hello-world`. Если slug у языков разные, `generateStaticParams` отдаёт slug только своей локали, а чужой slug рендерится по первому запросу и редиректит на свой. Для этого работающему серверу нужен доступ к CMS. Где по запросу не рендерится ничего (`output: 'export'`, `dynamicParams = false`), верни slug всех языков. Непереведённый пост показывает оригинал с `canonical` на него, а не 404. Подробнее в [11-dynamic-routes.md](./11-dynamic-routes.md).
 - [ ] **Служебные страницы помечены `noindex: true` и не попали в sitemap.**
 - [ ] **hreflang приходит только из metadata и sitemap.** `alternateLinks: false` остаётся: заголовок `Link` от proxy строился бы от хоста запроса, а не от `SITE_URL`.
 - [ ] **После деплоя проверено вживую:** canonical и hreflang в `<head>`, `/sitemap.xml`, `/robots.txt` и `/<locale>/opengraph-image`. Все URL должны быть на боевом домене, картинка не должна редиректить для дефолтной локали, а `/xx/opengraph-image` должен отвечать 404.
@@ -52,7 +53,7 @@
 - [ ] **Неизвестный slug отвечает 404 на первый же запрос.** Каждый раз бери новый: `curl -I https://your-domain.example/uk/blog/nope-1`. Ответ 200 с `noindex` означает, что на странице нет `ensureStatic = 'navigation'` или она читает данные запроса. Во втором случае честный статус даёт только проверка в proxy ([09-error-pages.md](./09-error-pages.md#когда-вместо-404-приходит-200)).
 - [ ] **Прямо в `[locale]/` нет `loading.tsx`.** Длинный текст статических страниц под ним не виден без JS, а без Cache Components ещё и `/ru/foo` отвечает 200 вместо 404 ([09-error-pages.md](./09-error-pages.md#если-cache-components-выключены)).
 - [ ] **Error boundaries используют `retry`.** `unstable_retry` удалён в Next.js 16.3 без алиаса, и старая кнопка «Try again» падает с TypeError. Типы — `Pick<ErrorInfo, 'error' | 'retry'>` из `next/error`. `error` имеет тип `unknown`, так что перед чтением `digest` сузь его через `instanceof Error`. Проверь на `/demo/errors`, пока демо не удалено.
-- [ ] **`global-error.tsx` — свой документ без next-intl.** Он заменяет root layout и находится выше `NextIntlClientProvider`, поэтому тексты и `<title>` в нём захардкожены.
+- [ ] **В `global-error.tsx` стоят твои тексты на каждом языке.** Он заменяет root layout и находится выше `NextIntlClientProvider`, поэтому `useTranslations` в нём не работает: язык берётся из URL, а тексты и `<title>` лежат в самом файле ([global-error.tsx](../src/app/global-error.tsx)).
 - [ ] **Трекер ошибок подключён во всех точках.** В шаблоне везде стоит `console.error`:
   - `onError` в [request.ts](../src/shared/i18n/request.ts) — ошибки next-intl на сервере;
   - `useEffect` в [error.tsx](../src/app/[locale]/error.tsx) и [global-error.tsx](../src/app/global-error.tsx) — ошибки, которые показал пользователю boundary. По `digest` серверная ошибка находится в логах;
@@ -62,14 +63,14 @@
 
 ## 7. Новая локаль
 
-Порядок шагов описан в [AGENTS.md](../AGENTS.md#добавление-новой-локали). Перед релизом проверь, что не забыто:
+Все шаги по порядку — в [AGENTS.md](../AGENTS.md#добавление-новой-локали). Перед релизом проверь то, на что не укажет `typecheck`:
 
-- [ ] `routing.locales` и, если у страниц локализованные URL, `pathnames`;
-- [ ] `messages/<code>.json`. `check:translations` сам возьмёт CLDR-категории plural для новой локали;
-- [ ] `OG_LOCALE` в [og-locale.ts](../src/shared/seo/og-locale.ts) и `TEXT_DIRECTION` в [locales.ts](../src/shared/config/locales.ts): обе записи требует TypeScript, без них код не скомпилируется. Для арабского, иврита и фарси направление — `'rtl'`. `<html dir>` берётся из `TEXT_DIRECTION`. В вёрстке используй логические утилиты (`ms-*`, `pe-*`) и `rtl:`;
-- [ ] шрифт покрывает письменность новой локали. Geist покрывает латиницу, кириллицу и вьетнамский, для них хватит subset в `Geist({ subsets })` в layout. Для других письменностей подключи второй `next/font`, поставь его первым для своей локали ([10-faq.md](./10-faq.md#как-добавить-новую-локаль)) и передай шрифт этой письменности в `fonts` OG-картинки. Для RTL-локали возьми готовый PNG: порядок слов `next/og` не соблюдает, а с Geist и Noto Sans Arabic арабский текст роняет сборку ([07-metadata-seo.md](./07-metadata-seo.md#opengraph-картинка-для-каждой-локали)). Остальное про RTL — в [10-faq.md](./10-faq.md#как-поддержать-rtl-арабский-иврит);
+- [ ] в каждой записи `pathnames` есть путь новой локали. Без него она молча получит внутренний, `/de/about`;
+- [ ] шрифт страницы: в DevTools → Computed → Rendered Fonts стоит нужный, а не запасной Arial ([10-faq.md](./10-faq.md#как-добавить-новую-локаль));
+- [ ] OG-картинка. Посмотри на неё глазами: недостающие буквы `next/og` молча берёт из другого шрифта. Для RTL-локали возьми готовый PNG: порядок слов `next/og` не соблюдает ([07-metadata-seo.md](./07-metadata-seo.md#opengraph-картинка-для-каждой-локали));
+- [ ] для RTL-локали — отступы, иконки и поля форм ([10-faq.md](./10-faq.md#как-поддержать-rtl-арабский-иврит));
 - [ ] название языка в переключателе: `LOCALE_NATIVE_NAMES` вычисляется через `Intl.DisplayNames`, посмотри, как оно выглядит;
-- [ ] e2e прогнаны. Править их не нужно: `LOCALES` в [tests/e2e/fixtures.ts](../tests/e2e/fixtures.ts) — это `routing.locales`, и общие проверки подхватят локаль сами, включая ширину 360 px: переводы длиннее английского текста не должны давать горизонтальный скролл.
+- [ ] e2e прогнаны. Править их не нужно: общие проверки подхватят локаль сами, включая ширину 360 px. Переводы длиннее английского текста не должны давать горизонтальный скролл.
 
 ## 8. Proxy: композиция с auth и CSP
 
@@ -98,6 +99,7 @@
 ## Финальный прогон
 
 ```bash
+# without --allow-missing: a missing translation is an error here
 npm run check:translations && npm run lint && npm run typecheck
 SITE_URL=https://your-domain.example npm run build   # pages must be ○ for every locale
 SITE_URL=https://your-domain.example npm test        # unit + e2e against this build

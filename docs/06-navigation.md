@@ -17,11 +17,12 @@
 | Переход из обработчика события | `useRouter` | `@/shared/i18n/navigation` |
 | Текущий путь без префикса локали | `usePathname` | `@/shared/i18n/navigation` |
 | Редирект на сервере | `redirect`, `permanentRedirect` | `@/shared/i18n/navigation` |
+| Любой внутренний путь строкой для `useRouter` и `redirect` | `internalHref` | `@/shared/i18n/navigation` |
 | Локализованный путь строкой (metadata, sitemap) | `localizePath` | `@/shared/i18n/navigation` |
 | Значения динамических сегментов, `notFound()` | `useParams`, `notFound` | `next/navigation` |
 | Внешний URL, якорь на текущей странице | `<a>` | — |
 
-Всё, что выше помечено `@/shared/i18n/navigation`, лежит в [src/shared/i18n/navigation.ts](../src/shared/i18n/navigation.ts): один вызов `createNavigation(routing)` и хелпер `localizePath` поверх его `getPathname`. Из `next/navigation` берём только API, которые не строят URL.
+Всё, что выше помечено `@/shared/i18n/navigation`, лежит в [src/shared/i18n/navigation.ts](../src/shared/i18n/navigation.ts): один вызов `createNavigation(routing)` и два хелпера, `internalHref` и `localizePath`. Из `next/navigation` берём только API, которые не строят URL.
 
 ## `Link` — обёртка `@/shared/ui/Link`
 
@@ -110,7 +111,7 @@ Prefetch работает только в production-сборке.
 
 Роутер Next.js предсказывает маршрут для URL, который ещё не запрашивал (`experimental.optimisticRouting`, по умолчанию включено). О rewrite в proxy он не знает: после `/ru` он принимает URL дефолтной локали `/about` за `/[locale]` со значением `about`. После переключения на английский префетчи `/about`, `/blog` и `/contact` отвечают 404.
 
-В проекте без Cache Components от этого защищает `dynamicParams = false` в `[locale]/layout.tsx`. Без этой строки последствия хуже: ранний клик после смены языка оставлял пустую страницу в 8 прогонах из 12 при задержке сети 150 мс.
+В проекте без Cache Components от этого защищает `dynamicParams = false` в `[locale]/layout.tsx` (посту тогда нужен [список slug всех языков](./11-dynamic-routes.md#если-у-тебя-нет-cache-components)). Без этой строки последствия хуже: ранний клик после смены языка оставлял пустую страницу в 8 прогонах из 12 при задержке сети 150 мс.
 
 Поэтому в [next.config.ts](../next.config.ts) стоит `optimisticRouting: false`: с ним ноль ошибок и ноль пустых страниц. Нужен он только при `localePrefix: 'as-needed'`, с `'always'` проблемы нет. В документации Next.js флаг не описан, поэтому перепроверяй его при обновлениях. Открытые issue: [#96893](https://github.com/vercel/next.js/issues/96893), [#102906](https://github.com/vercel/next.js/issues/102906), [#103846](https://github.com/vercel/next.js/issues/103846).
 
@@ -119,18 +120,20 @@ Prefetch работает только в production-сборке.
 ```tsx
 // Example
 'use client'
-import { useRouter } from '@/shared/i18n/navigation'
+import { internalHref, useRouter } from '@/shared/i18n/navigation'
 
 const router = useRouter()
 router.push('/about')                      // on /ru/... → /ru/o-nas
 router.push({ pathname: '/about', query: { tab: 'team' } }) // or query: 'tab=team'
+router.push(internalHref('/blog?page=2'))  // → /ru/blog?page=2
 router.replace('/about', { locale: 'uk' }) // → /uk/pro-nas, cookie NEXT_LOCALE=uk
 ```
 
 - С опцией `locale` роутер, как и `Link`, принудительно ставит префикс: переход на `en` идёт через `/en/...` → 307 → `/about`. Перед навигацией он пишет cookie через `document.cookie`.
 - То же делает `router.prefetch(href, { locale })`: он тоже пишет cookie. Не префетчи страницы другой локали.
 - Hash роутер не сохраняет: из объектного `href` он берёт только `pathname`, `params` и `query`. Обход через строку query — [ниже](#hash-при-смене-языка).
-- Типы у роутера строгие, обёртки для него нет: `router.push('/blog')` даёт TS2345, потому что `/blog` нет в `pathnames`. Варианты описаны в [08-pathnames.md](./08-pathnames.md#trade-off-что-теряешь-с-обёрткой).
+- Типы у роутера строгие: `router.push('/blog')` даёт TS2345, потому что `/blog` нет в `pathnames`. `internalHref` принимает любой внутренний путь и разбирает строку, как `Link`: путь локализуется, query остаётся, `#hash` отбрасывается.
+- **`internalHref` меняет только тип и ничего не проверяет.** Путь от посетителя (`?returnTo=…`) сначала сверь со списком разрешённых страниц: `internalHref('https://evil.example')` уведёт на чужой сайт. Проверки `startsWith('/')` мало: на дефолтной локали туда же ведёт `//evil.example`.
 
 ## `usePathname`
 
@@ -142,16 +145,30 @@ router.replace('/about', { locale: 'uk' }) // → /uk/pro-nas, cookie NEXT_LOCAL
 | `/uk/blog/pryvit-svit` | `/uk/blog/pryvit-svit` | `/blog/pryvit-svit` (маршрута нет в `pathnames`) |
 | динамический маршрут из `pathnames` | фактический URL | шаблон, например `/news/[slug]` (значения нужно брать из `useParams`) |
 
-`usePathname` и `useParams` читают URL. С Cache Components компонент, который их вызывает на динамическом маршруте без `generateStaticParams`, должен стоять внутри `<Suspense>`, иначе сборка падает. Поэтому `LangSwitcher` в шапке обёрнут: шапка есть на каждой странице, в том числе на тех, которые ты добавишь.
+`usePathname`, `useParams` и `useSelectedLayoutSegment(s)` читают URL. С Cache Components компонент, который их вызывает на динамическом маршруте без `generateStaticParams`, должен стоять внутри `<Suspense>`, иначе сборка падает. Поэтому `LangSwitcher` и ссылки меню в шапке обёрнуты: шапка есть на каждой странице, в том числе на тех, которые ты добавишь.
+
+### Текущая страница в меню
+
+Ссылку на открытую страницу или её раздел отмечает [NavLink](../src/widgets/site-header/ui/NavLink.tsx): `aria-current` читает скринридер (`page` на самой странице, `true` в её разделе), по нему же ссылка подчёркнута.
+
+```tsx
+  // The path without the locale and in its internal form: '/about' on /ru/o-nas.
+  // The one from next/navigation would never match a localized pathname.
+  const pathname = usePathname()
+  const inSection = href !== '/' && pathname.startsWith(`${href}/`)
+```
+
+`href` в меню — внутренний путь, и сравнивать его нужно с внутренним. С `usePathname` из `next/navigation` на `/ru/o-nas` пришлось бы сравнивать `/about` и `/ru/o-nas`: ссылка не отметится. В `<Suspense fallback>` стоит та же ссылка без отметки.
 
 ## `redirect` и `permanentRedirect`
 
 ```ts
 // Example
-import { redirect } from '@/shared/i18n/navigation'
+import { internalHref, redirect } from '@/shared/i18n/navigation'
 
 redirect({ href: '/about', locale: 'ru' }) // → /ru/o-nas
 redirect({ href: { pathname: '/about', query: { ref: 'mail' } }, locale: 'ru' }) // → /ru/o-nas?ref=mail
+redirect({ href: internalHref('/blog?page=2'), locale: 'ru' }) // → /ru/blog?page=2
 ```
 
 - `locale` обязателен. В Server Component текущую локаль даёт `getLocale()` из `next-intl/server`. В Server Action и Route Handler root params недоступны, поэтому локаль передаётся явно ([12-server-actions.md](./12-server-actions.md)).
@@ -159,7 +176,7 @@ redirect({ href: { pathname: '/about', query: { ref: 'mail' } }, locale: 'ru' })
 - **Не-ASCII в пути кодируй сам** (`encodeURIComponent`), если маршрута нет в `pathnames`. Иначе ответ — 500: `ERR_INVALID_CHAR` в заголовке `Location` ([11-dynamic-routes.md](./11-dynamic-routes.md#кириллица-в-slug)).
 - Коды ответа задаёт Next.js: `redirect` отвечает 307, `permanentRedirect` — 308. В Server Action при включённом JS выполняется клиентская навигация, а при отправке формы без JS Next отвечает 303.
 - `redirect` бросает исключение, поэтому в `try/catch` его вызывают снаружи блока. Чтобы TypeScript сузил тип после вызова, пиши `return redirect(...)`: без `return` переменная остаётся возможным `undefined` (TS18048).
-- Редирект со статической страницы пререндерится и кешируется вместе с ней: query запроса до цели не доходит.
+- Редирект со статической страницы кешируется вместе с ней: query запроса до цели не доходит.
 - Серверный `redirect` cookie не трогает. Если язык меняется на сервере, cookie ставь сам ([13-locale-persistence.md](./13-locale-persistence.md#после-логина-язык-из-профиля)).
 - `forcePrefix: true` принудительно ставит префикс и для дефолтной локали.
 
@@ -195,36 +212,47 @@ Hash хелпер дописывает сам: `getPathname` берёт из о�
 
 ## LangSwitcher
 
-[src/features/locale-switch/ui/LangSwitcher.tsx](../src/features/locale-switch/ui/LangSwitcher.tsx) — Client Component, который целиком попадает в статический HTML. Основа повторяет рецепт next-intl: `usePathname` + `useParams` + `router.replace(..., { locale })`. К нему добавлены четыре решения.
+[src/features/locale-switch/ui/LangSwitcher.tsx](../src/features/locale-switch/ui/LangSwitcher.tsx) — Client Component, который целиком попадает в статический HTML: кнопка и меню со ссылками на эту же страницу на других языках. Переход повторяет рецепт next-intl: `usePathname` + `useParams` + `router.replace(..., { locale })`. Четыре решения, которые за этим стоят:
 
-### 1. Query читается в момент переключения, а не через `useSearchParams`
+### 1. Меню ссылок, а не `<select>`
+
+Меню — `<ul popover="auto">`, его открывает `<button popoverTarget>`. Внутри `Link` из `@/shared/i18n/navigation` с `href={{ pathname, params }}` и `locale` (обёртка `@/shared/ui/Link` принимает только строку):
+
+- **Работает без JavaScript и до гидрации.** Меню открывает сам браузер, пункт — обычная ссылка (`/uk/pro-nas`, для дефолтной локали `/en/about`), язык запоминает proxy. Query при таком переходе теряется: при рендере её взять неоткуда. То же с Ctrl/Cmd + клик: ссылка открывается в новой вкладке как есть.
+- **С клавиатуры страницу меняет только Enter.** `<select>` переключал бы язык первым же нажатием стрелки или буквы (WCAG 3.2.2). Escape закрывает меню. В Safari Tab пропускает ссылки (настройка браузера), до них доходит Option+Tab.
+- **Фокус переходит на кнопку новой страницы.** У каждой локали своя копия layout, старую Next.js прячет вместе с кнопкой. Поэтому `takeFocus` — переменная модуля, а не state: новая копия читает её в `useEffect` и забирает фокус. В ней язык, а не `true`: переход можно отменить кнопкой «Назад», и тогда фокус забирать некому.
+- **В старых браузерах** без `position-area` меню открывается посередине окна, а без Popover API видно всегда.
+
+Google советует ставить ссылки на другие языковые версии страницы. Здесь они есть в HTML каждой страницы, `hreflang` на них ставит next-intl.
+
+### 2. Query читается в момент переключения, а не через `useSearchParams`
 
 ```tsx
-      onChange={(event) => {
-        const next = event.target.value as Locale
-        // The event repeated above can be followed by the original one.
-        if (next === current) return
-        // Read the query at the moment of switching instead of via
-        // useSearchParams(): that hook would opt the switcher out of static
-        // rendering (it'd render only on the client, inside a Suspense boundary).
-        // The #hash is not kept: next-intl's router ignores it. A workaround
-        // is described in docs/06-navigation.md.
-        const query = window.location.search
-        startTransition(() => {
-          router.replace(
-            // @ts-expect-error -- TypeScript validates that only known params
-            // are used with a given pathname. Since we're on the current route,
-            // they always match at runtime.
-            { pathname, params, query },
-            { locale: next }
-          )
-        })
-      }}
+              onClick={(event) => {
+                // A new tab or window opens the link as it is.
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+                event.preventDefault()
+                // `?.()`: without the Popover API the menu is always open.
+                event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover?.()
+                if (locale === current) return
+                takeFocus = locale
+                // The query is read at the moment of switching: useSearchParams()
+                // would opt the switcher out of static rendering. The #hash is not
+                // kept: next-intl's router ignores it. A workaround is described
+                // in docs/06-navigation.md.
+                const query = window.location.search
+                startTransition(() => {
+                  // @ts-expect-error -- see href
+                  router.replace({ pathname, params, query }, { locale })
+                })
+              }}
 ```
 
-Документация Next.js про `useSearchParams`: «If a route is prerendered, calling `useSearchParams` will cause the Client Component tree up to the closest `Suspense` boundary to be client-side rendered». Так и выходит: в варианте с этим хуком в HTML `/ru/o-nas` нет ни одного `<select>`, переключатель появляется только после гидрации. Query нужен лишь в момент выбора, а `window.location.search` внутри обработчика события ничего не стоит.
+Документация Next.js про `useSearchParams`: «If a route is prerendered, calling `useSearchParams` will cause the Client Component tree up to the closest `Suspense` boundary to be client-side rendered». Так и выходит: в варианте с этим хуком в HTML `/ru/o-nas` переключателя нет, он появляется только после гидрации. Query нужен лишь в момент выбора, а `window.location.search` внутри обработчика события ничего не стоит.
 
-### 2. Подписи и названия языков приходят пропами с сервера
+`startTransition` бери из `useTransition`, а не из `react`: только так ошибка роутера доходит до `global-error.tsx`. Пока идёт переход, кнопка бледнее и меню не открывается (`aria-disabled`, а не `disabled`: с ним кнопка потеряла бы фокус).
+
+### 3. Подписи и названия языков приходят пропами с сервера
 
 ```tsx
         <Suspense>
@@ -243,18 +271,11 @@ Hash хелпер дописывает сам: `getPathname` берёт из о�
 - Namespace `common` не уходит на клиент. Layout отдаёт клиенту только `error`, и e2e это проверяет. Для пары строк передать готовый текст пропом дешевле, чем `<ClientMessages>` ([03-translations.md](./03-translations.md)).
 - Названия языков считает `Intl.DisplayNames` один раз и на сервере ([src/shared/config/locales.ts](../src/shared/config/locales.ts)). Если считать их в браузере, ICU-данные Node и браузера могут разойтись, и получится hydration mismatch.
 
-У каждого `<option>` стоит `lang={locale}`, чтобы скринридер читал «Русский» по-русски.
+У каждой ссылки стоит `lang={locale}`, чтобы скринридер читал «Русский» по-русски. `translate="no"` на переключателе не даёт переводчику браузера превратить «Русский» в «Russian».
 
-### 3. `pathname` + `params`, а не готовый URL
+### 4. `pathname` + `params`, а не готовый URL
 
-`usePathname` отдаёт внутренний путь (`/about`), и next-intl заново собирает URL для новой локали (`/uk/pro-nas`). `params` из `useParams` нужны маршрутам с динамическими сегментами из `pathnames`: для них `usePathname` возвращает шаблон (`/news/[slug]`), и без значений URL не собрать. Маршрутам вне `pathnames` (`/blog/[slug]` в шаблоне) `params` не мешают. `@ts-expect-error` взят из документации next-intl: статически TypeScript не может доказать, что `params` подходят к `pathname`. `useTransition` блокирует `<select>` (`disabled={pending}`), пока идёт переход.
-
-### 4. Выбор до гидрации и после перезагрузки
-
-`<select>` приходит в HTML готовым, и две вещи с ним случаются без React:
-
-- **Язык выбрали, пока скрипты ещё загружаются.** React это событие не повторяет: страница осталась бы на прежнем языке, а переключатель показывал бы новый. На медленной сети это первое, что делает посетитель с чужим языком. Поэтому `useEffect` сравнивает значение `<select>` с локалью страницы и, если они разошлись, отправляет `change` ещё раз.
-- **Firefox при перезагрузке возвращает полям прежний выбор.** После смены языка и F5 переключатель показывал бы старый язык. `autoComplete="off"` это отключает. Без него эффект выше принял бы старое значение за выбор посетителя и сменил бы язык сам.
+`usePathname` отдаёт внутренний путь (`/about`), и next-intl заново собирает URL для новой локали (`/uk/pro-nas`). `params` из `useParams` нужны маршрутам с динамическими сегментами из `pathnames`: для них `usePathname` возвращает шаблон (`/news/[slug]`), и без значений URL не собрать. Маршрутам вне `pathnames` (`/blog/[slug]` в шаблоне) `params` не мешают. `@ts-expect-error` взят из документации next-intl: статически TypeScript не может доказать, что `params` подходят к `pathname`.
 
 ### Куда ведёт переход
 
@@ -263,11 +284,12 @@ Hash хелпер дописывает сам: `getPathname` берёт из о�
 Переход на дефолтную локаль идёт через `/en/...` → 307 → `/about`. Это не баг, а `forcePrefix` из раздела про `useRouter`.
 
 **Что покрыто e2e** ([tests/e2e/i18n.spec.ts](../tests/e2e/i18n.spec.ts), `language switcher`, и [tests/e2e/blog.spec.ts](../tests/e2e/blog.spec.ts)):
-- `<select>` есть в серверном HTML;
+- кнопка и ссылки есть в серверном HTML;
 - сохраняются локализованный путь и многозначный query (`/about?tag=a&tag=b` → `/ru/o-nas?tag=a&tag=b`), выставляется cookie;
-- переход на дефолтную локаль (`/ru/o-nas` → `/about`) проходит без ошибок в консоли;
+- переход на дефолтную локаль (`/ru/o-nas` → `/about`) проходит без ошибок в консоли, и после перезагрузки она остаётся;
 - пост открывается под slug выбранного языка (`/blog/hello-world` → `/uk/blog/pryvit-svit`);
-- язык, выбранный до гидрации, применяется, а после перезагрузки переключатель показывает язык страницы;
+- меню работает без JavaScript и до гидрации;
+- с клавиатуры страница меняется только по Enter, Escape возвращает фокус на кнопку, после перехода фокус на новой кнопке;
 - смена языка заменяет запись в истории: «Назад» ведёт на предыдущую страницу, а не на прежний язык.
 
 ### Hash при смене языка
@@ -282,12 +304,6 @@ const query = hash ? `${search || '?'}${hash}` : search
 
 Проверено в Chromium, Firefox и WebKit: `/about#team` → `/ru/o-nas#team`, `/about?a=1#team` → `/ru/o-nas?a=1#team`, страница прокручивается к якорю. При переходе на дефолтную локаль прокрутка тоже срабатывает, но сам `#team` из адреса пропадает: по пути есть 307 с `/en/about`. Документация next-intl такой приём не описывает, поэтому в шаблоне его нет. Возьмёшь — закрепи e2e-тестом.
 
-### Без JavaScript переключатель не работает
-
-`<select>` есть в HTML, но без JS выбор языка ничего не делает. Google советует ставить ссылки на другие языковые версии страницы. В шапке таких ссылок шаблон собрать не может: она живёт в layout, а layout на сервере не знает пути текущей страницы, так что вели бы они на главную каждой локали. Для поисковиков связь версий задают hreflang и sitemap ([07-metadata-seo.md](./07-metadata-seo.md)).
-
-Если язык нужно менять и без JS, рендери ссылки `<Link href="/about" locale="uk">` в самой странице, она свой путь знает. Такая ссылка работает до гидрации, меняет cookie через proxy и сама ставит `hreflang`. Query и hash текущего адреса она не сохранит: при рендере их взять неоткуда.
-
 ## Почему не `next/link` и не `next/navigation`
 
 Эти API не знают ни про префикс, ни про `pathnames`, ни про cookie:
@@ -299,7 +315,7 @@ const query = hash ? `${search || '?'}${hash}` : search
 - **`useRouter` из `next/navigation`** не пишет cookie. При soft-навигации proxy cookie тоже не обновляет, он делает это только на document-запросах. В итоге cookie остаётся со старым языком, и следующий заход на `/` уведёт на него ([13-locale-persistence.md](./13-locale-persistence.md#кто-и-когда-ставит-cookie)).
 - **`redirect` из `next/navigation`** не добавляет префикс и не применяет маппинг.
 
-Из `next/navigation` спокойно бери `notFound`, `useParams`, `useSelectedLayoutSegment`. `useSearchParams` тоже можно, но помни про Suspense и CSR-bailout.
+Из `next/navigation` бери `notFound`, `useParams`, `useSelectedLayoutSegment(s)` и `useSearchParams`. Компонент с любым из этих хуков ставь под `<Suspense>` ([выше](#usepathname)). С `useSearchParams` он к тому же не попадёт в статический HTML.
 
 В шаблоне запрет закреплён правилом `no-restricted-imports` в [eslint.config.mjs](../eslint.config.mjs) (`paths: i18nNavigationPaths` рядом с FSD-паттернами):
 

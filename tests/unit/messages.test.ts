@@ -18,17 +18,23 @@ describe('message fallback', () => {
     assert.equal(en.blog.title, 'Blog')
   })
 
+  test('takes the place of an empty string: services can export an untranslated text so', () => {
+    assert.deepEqual(mergeMessages({ title: 'Blog', labels: { a: 'A', b: 'B' } }, { title: '', labels: { a: '', b: 'Б' } }), {
+      title: 'Blog',
+      labels: { a: 'A', b: 'Б' },
+    })
+  })
+
   test('loadMessages takes a missing key from the default locale, also outside of Next.js', async (t) => {
-    const { title } = (await loadMessages(routing.defaultLocale)).notFound
+    const source = (await loadMessages(routing.defaultLocale)).notFound
     for (const locale of routing.locales.filter((other) => other !== routing.defaultLocale)) {
-      // The imported JSON is shared with loadMessages, so the key is put back.
-      const { notFound } = (await import(`../../src/shared/i18n/messages/${locale}.json`)).default
-      const own = { ...notFound }
-      t.after(() => Object.assign(notFound, own))
-      assert.equal((await loadMessages(locale)).notFound.title, own.title, locale)
-      delete notFound.title
-      const merged = (await loadMessages(locale)).notFound
-      assert.deepEqual(merged, { ...own, title }, locale)
+      // A text of the test: the real one may not be translated yet. The imported
+      // JSON is shared with loadMessages, so the namespace is put back.
+      const dictionary = (await import(`../../src/shared/i18n/messages/${locale}.json`)).default
+      const { notFound = {} } = dictionary
+      t.after(() => (dictionary.notFound = notFound))
+      dictionary.notFound = { title: 'Own' }
+      assert.deepEqual((await loadMessages(locale)).notFound, { ...source, title: 'Own' }, locale)
     }
   })
 })
@@ -42,7 +48,8 @@ describe('confirmation email', () => {
       const { subject, html } = await buildConfirmationEmail(locale, receivedAt)
       const messages = await loadMessages(locale)
       assert.equal(subject, messages.contactEmail.subject)
-      assert.match(html, new RegExp(`<html lang="${locale}" dir="(ltr|rtl)">`))
+      // Also inside <body>: some webmail clients drop <html>.
+      assert.match(html, new RegExp(`<html (lang="${locale}" dir="(ltr|rtl)")><body><div \\1>`))
       assert.match(html, new RegExp(`<a href="[^"]+/${locale}">`))
       // The day in TIME_ZONE, whatever the zone of the machine. Not just "16":
       // Farsi has digits and a calendar of its own.

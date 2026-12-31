@@ -97,12 +97,9 @@ export function findPost(locale: Locale, slug: string): LocalizedPost | undefine
   return post && localize(post, locale)
 }
 
-/** Every slug of every language. */
-export function getAllSlugs(): string[] {
-  const slugs = blogPosts.flatMap(({ translations }) =>
-    Object.values(translations).map((translation) => translation.slug)
-  )
-  return [...new Set(slugs)]
+/** The slug of every post in `locale`; an untranslated post has the slug of its original. */
+export function getSlugs(locale: Locale): string[] {
+  return blogPosts.map((post) => localize(post, locale).slug)
 }
 
 /** Internal href per language the post exists in: { en: '/blog/hello-world', … }. */

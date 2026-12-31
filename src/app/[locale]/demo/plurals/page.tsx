@@ -36,11 +36,11 @@ export default async function PluralsDemoPage() {
         <h2 className="text-xl font-semibold">{t('server')}</h2>
         <ul className="space-y-3 text-lg">
           <li>
-            <span className="text-xs text-gray-500 block">selectordinal</span>
+            <span className="text-xs text-gray-500 block">{'selectordinal'}</span>
             {[1, 2, 3, 4, 11, 22].map((step) => t('step', { step })).join(' · ')}
           </li>
           <li>
-            <span className="text-xs text-gray-500 block">number skeleton + plural</span>
+            <span className="text-xs text-gray-500 block">{'number skeleton + plural'}</span>
             {/* The noun follows the short form: "1 тыс. загрузок" also for 1001. */}
             {[1, 1500, 1_200_000]
               .map((count) => t('downloads', { count, form: Math.min(count, 1000) }))

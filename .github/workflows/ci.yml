@@ -31,8 +31,11 @@ jobs:
           cache: npm
       - run: npm ci
 
+      # A missing translation is only a note here: the site shows the English text,
+      # and a feature doesn't wait for the translators. Before a release run the
+      # check without the flag (docs/15-production-checklist.md).
       - name: Translations (keys, ICU syntax, arguments, plural categories)
-        run: npm run check:translations
+        run: npm run check:translations -- --allow-missing
       - name: Lint
         run: npm run lint
       # `next typegen` first: route types (PageProps/LayoutProps), next/root-params
