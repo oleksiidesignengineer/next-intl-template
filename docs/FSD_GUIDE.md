@@ -261,7 +261,7 @@ Three state mechanisms coexist; the boundary keeps each one cheap:
 | **Zustand stores** | UI / client state — filter selections, derived selectors, modal stacks, transient preferences. | `shared/state/` for cross-feature stores; `entities/<x>/model/` for entity-owned stores |
 | **React Context** | Inversion-of-control / tree-scoped concerns — auth lifecycle, i18n, theme. Anything that needs the *provider* shape, not just shared state. | An auth provider in `shared/auth/` (if you add auth); i18n here is `NextIntlClientProvider`, rendered via `shared/i18n/ClientMessages.tsx` |
 
-Two rules to keep them separate:
+Three rules to keep them separate:
 
 1. **Server data never lives in Zustand.** If it came from the network,
    it's fetched in a Server Component or goes through React Query.
@@ -269,6 +269,10 @@ Two rules to keep them separate:
 2. **Zustand stores are flat.** No deeply nested mutations, no thunks.
    If a store grows complex, split it (one slice per logical group).
    Selectors (`useStore(s => s.foo)`) keep re-renders narrow.
+3. **State that must survive a language switch lives outside React.**
+   Every locale has its own copy of the root layout, so `useState` or a
+   store created inside a provider starts empty after the switch
+   ([details](./02-app-router.md#prefetch-optimisticrouting-и-скрытые-страницы)).
 
 State convention by layer:
 

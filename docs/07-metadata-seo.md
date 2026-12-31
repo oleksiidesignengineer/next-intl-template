@@ -190,6 +190,38 @@ export function buildAlternates(locale: Locale, href: LocalizedHref) {
 
 Для чего hreflang: по документации Google он помогает «point users to the most appropriate version of your page by language or region». О влиянии на ранжирование на этой странице Google ничего не пишет.
 
+### canonical уехал из `<head>`: страница читает `searchParams`
+
+Ты сделал каталог с `?page=2` или фильтрами, открыл исходный код `/ru/catalog`, а canonical, hreflang и `<title>` стоят в `<body>`. У `/ru/o-nas` они на месте, в `<head>`.
+
+Причина — `generateMetadata`, который читает `searchParams` или `cookies()`. Его ответ известен только во время запроса, поэтому Next.js сразу отдаёт оболочку страницы, а metadata дописывает следом. Параметров в адресе для этого не нужно, хватает самого чтения. В Chromium, Firefox и WebKit canonical так и остаётся в `<body>`.
+
+Что получают разные User-Agent (Next.js 16.5.3):
+
+| Кто | Где canonical и hreflang |
+|---|---|
+| Bingbot, YandexBot, DuckDuckBot, `facebookexternalhit`, Twitterbot, LinkedInBot, Slackbot, WhatsApp | в `<head>`, ответ ждёт `generateMetadata` |
+| Googlebot, GPTBot, браузеры, `curl` | в `<body>` |
+| `Google-InspectionTool` (проверка URL в Search Console) | в `<head>`, то есть не то, что получает сам Googlebot |
+
+Источники расходятся. Google пишет, что canonical «is only accepted if it appears in the `<head>` section», Next.js — что Googlebot читает и дописанные теги. Что Google в итоге индексирует, не проверялось. Чтобы от этого не зависеть, есть три выхода:
+
+1. **Номер страницы в пути**: `/blog/page/2` вместо `/blog?page=2`. Страница статическая, metadata в `<head>`, номер за концом списка отвечает 404. Бери для списков, которые должны быть в поиске. Код — в [11-dynamic-routes.md](./11-dynamic-routes.md#список-по-страницам-blogpage2).
+2. **Не читай `searchParams` в `generateMetadata`**, только в самом списке под `<Suspense>`. Подходит для фильтров и сортировки: у `/ru/catalog?sort=old` будет canonical `/ru/catalog`. Для номеров страниц не подходит: `?page=2` получит canonical первой страницы. С `cookies()` поступай так же: имя посетителя в `<title>` поисковику не нужно.
+3. **Добавь Googlebot к ботам, которые ждут metadata.** Документация Next.js этого не советует: по её словам, Googlebot прочитает теги и так. Цена — для Googlebot каждая страница сайта рендерится на каждый запрос, как сейчас для Bingbot. Посетители по-прежнему получают `x-nextjs-cache: HIT`.
+
+   ```ts
+   // example: next.config.ts
+   import { HTML_LIMITED_BOT_UA_RE } from 'next/dist/shared/lib/router/utils/html-bots'
+
+   // in nextConfig; the option replaces the default list, hence its source here
+   htmlLimitedBots: new RegExp(`${HTML_LIMITED_BOT_UA_RE.source}|Googlebot`, 'i'),
+   ```
+
+   Путь импорта внутренний, проверяй его при обновлении Next.js.
+
+**Не ставь `htmlLimitedBots: /.*/`**, хотя такой пример есть в документации Next.js. canonical вернётся в `<head>`, но на каждый запрос начнёт рендериться весь сайт и для всех посетителей: даже `/ru/o-nas` придёт с `Cache-Control: private, no-store` вместо `x-nextjs-cache: HIT`.
+
 ## Почему `alternateLinks: false`
 
 Отдать hreflang можно тремя способами: HTTP-заголовком `Link`, тегами `<link>` в `<head>` и в sitemap. По умолчанию proxy next-intl добавляет заголовок `Link` к ответам, которые через него проходят. Google о сочетании способов: «While you can use all three methods at the same time, there's no benefit in Search».
@@ -307,12 +339,13 @@ async function loadGoogleFont(family: string, text: string): Promise<ArrayBuffer
 
 **Другая письменность.** Нехватку глифов сборка сама не ловит. Google Fonts отвечает `400`, только если в шрифте нет ни одного символа текста, а пробел или латинское название бренда уже есть. Недостающее `next/og` молча берёт из другого шрифта обычным начертанием: в «Ελλάδα» на Geist 600 жирными будут только «λλ». Поэтому для новой письменности передай шрифт, в котором она есть, и посмотри на картинку глазами.
 
-**Арабский и иврит.** Здесь два препятствия (Next.js 16.5.3):
+**Арабский, иврит, хинди и тайский.** `next/og` рисует их с ошибками (Next.js 16.5.3):
 
 - Арабский текст роняет сборку с Geist, Noto Sans Arabic, Noto Kufi Arabic и Amiri: `lookupType: 5 - substFormat: 3 is not yet supported`. Рендерятся IBM Plex Sans Arabic, Cairo, Tajawal, Vazirmatn.
 - `next/og` не поддерживает bidi. Слова арабской фразы идут слева направо, буквы ивритского слова стоят в обратном порядке, `direction: 'rtl'` ничего не меняет. Если разложить слова по flex-элементам с `row-reverse`, порядок становится верным, но промежутки выходят неровными и часть слов слипается (проверено на пяти арабских шрифтах).
+- В хинди знаки гласных стоят не на своих местах и распадаются лигатуры, в тайском знак тона сливается с гласной под ним («ที่» выходит как «ที»). Ошибки `next/og` при этом не выдаёт (проверено с Noto Sans Devanagari и Noto Sans Thai).
 
-Надёжный выход — готовый PNG для такой локали. Положи его в `public/og/`, верни путь из `ogImagePath` и закрой для этой локали генерацию:
+Надёжный выход — готовый PNG для такой локали, скрипт для него — ниже. Положи картинку в `public/og/`, верни путь из `ogImagePath` и закрой для этой локали генерацию:
 
 ```ts
 // example: src/shared/seo/og-image.ts
@@ -336,6 +369,42 @@ if (!hasLocale(routing.locales, locale) || STATIC_OG_IMAGES[locale]) notFound()
 ```
 
 Проверено на копии с локалью `ar`: сборка проходит, og:image и twitter:image страниц `/ar/*` ведут на `/og/ar.png`, `/ar/opengraph-image` отвечает 404. Остальное про RTL — в [10-faq.md](./10-faq.md).
+
+**Скрипт для готовой картинки.** Chromium, который стоит в проекте ради e2e, рисует арабский, иврит, хинди и тайский правильно. Пусть он и сделает PNG:
+
+```ts
+// example: scripts/og-cards.mts — npx tsx scripts/og-cards.mts ar he
+import { chromium } from '@playwright/test'
+import type { Locale } from 'next-intl'
+
+import { TEXT_DIRECTION } from '../src/shared/config/locales'
+import { loadMessages } from '../src/shared/i18n/load-messages'
+import { escapeXml } from '../src/shared/seo/feed'
+import { OG_IMAGE_SIZE } from '../src/shared/seo/og-image'
+
+const browser = await chromium.launch()
+const page = await browser.newPage({ viewport: OG_IMAGE_SIZE })
+
+for (const locale of process.argv.slice(2) as Locale[]) {
+  const { site } = await loadMessages(locale)
+  await page.setContent(`
+    <html lang="${locale}" dir="${TEXT_DIRECTION[locale]}">
+      <style>
+        body { display: flex; flex-direction: column; justify-content: center; box-sizing: border-box;
+               height: 100vh; margin: 0; padding: 80px; background: #0f172a; color: #f8fafc; font-family: system-ui }
+        h1 { margin: 0; font-size: 72px; font-weight: 600 }
+        p { margin: 24px 0 0; font-size: 36px; color: #cbd5e1 }
+      </style>
+      <h1>${escapeXml(site.name)}</h1>
+      <p>${escapeXml(site.description)}</p>
+    </html>`)
+  await page.screenshot({ path: `public/og/${locale}.png` })
+}
+
+await browser.close()
+```
+
+Запускай его у себя и коммить PNG, в CI не выноси: скрипт берёт системные шрифты, а в CI нужного может не быть. Расширение `.mts` не меняй: в `.ts` этот `await` на верхнем уровне `tsx` не примет. Проверено на macOS: карточки `ar`, `he`, `hi` и `th` верные. Поменял `site.name` или `site.description` — запусти скрипт снова.
 
 **Почему ссылка на картинку прописана явно.** File convention добавляет og:image сегменту `[locale]`, и вложенные страницы его наследуют. Но только пока страница не задаёт свой `openGraph`, а `buildPageMetadata` задаёт его всегда (ради og:title). Поэтому путь указан явно в [og-image.ts](../src/shared/seo/og-image.ts):
 

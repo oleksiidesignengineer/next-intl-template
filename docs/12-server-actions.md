@@ -238,6 +238,80 @@ schema.safeParse(values, { error: z.locales[locale]().localeError })
 
 Полноту категорий для каждой локали (ru и uk: `one`, `few`, `many`, `other`) проверяет `npm run check:translations`. Простой `{min}` вместо `plural` в переводе он тоже ловит: `{min} is not declined: en uses {min, plural, …} and ru has 4 plural forms` ([scripts/check-translations.ts](../scripts/check-translations.ts)). Синтаксис plural описан в [04-icu-messages.md](./04-icu-messages.md).
 
+## Числа, которые вводит человек
+
+Посетитель с английским браузером вводит на `/ru` цену `12,50`, а форма отправляет `1250`, и никакой ошибки нет. Так работает `<input type="number">` в Chromium и WebKit: он следует языку браузера, а не страницы. Firefox в том же случае отдаёт `12.5`.
+
+Поэтому цену принимай текстом, а разбирай на сервере. `inputMode="decimal"` просит у телефона цифровую клавиатуру:
+
+```tsx
+<input id="price" name="price" inputMode="decimal" defaultValue={values?.price} />
+```
+
+```ts
+// Example — src/shared/lib/parse-decimal.ts
+/**
+ * A price typed by a person, NaN if it isn't one. "12.5" and "12,5" are the same
+ * in every language: the last group of a long number always has three digits.
+ */
+export function parseDecimal(locale: string, text: string): number {
+  // One sign for all spaces and one for both apostrophes: ru groups thousands
+  // by a no-break space, de-CH by ' or ’, and people type what the keyboard has.
+  const unify = (value: string) => value.replace(/\s/g, ' ').replaceAll('’', "'")
+
+  const parts = new Intl.NumberFormat(locale).formatToParts(1234567)
+  const group = unify(parts.find((part) => part.type === 'group')?.value ?? '')
+
+  const whole = `\\d+|[1-9]\\d{0,2}(?:[${group}]\\d{2,3})*[${group}]\\d{3}`
+  const match = new RegExp(`^(${whole})(?:[.,](\\d{1,2}))?$`).exec(unify(text.trim()))
+  if (!match) return NaN
+  return Number(`${match[1].replaceAll(group, '')}.${match[2] ?? 0}`)
+}
+```
+
+[Фабрика схемы](#фабрика-схемы) получает локаль вторым аргументом, в action она уже есть. `z.number()` не пропускает `NaN`, и посетитель видит ошибку с примером на своём языке:
+
+```ts
+// Example — src/features/contact/model/schema.ts with a `price` field
+import type { Locale } from 'next-intl'
+
+import { parseDecimal } from '@/shared/lib/parse-decimal'
+
+export function buildContactSchema(t: ContactErrorsT, locale: Locale) {
+  // "12.5" in en, "12,5" in ru: the visitor sees how to write it.
+  const example = new Intl.NumberFormat(locale).format(12.5)
+
+  return z.object({
+    price: z
+      .string()
+      .transform((text) => parseDecimal(locale, text))
+      .pipe(z.number({ error: t('priceInvalid', { example }) })),
+    // email and message as before
+  })
+}
+```
+
+Текст ошибки добавь в `contact.errors` каждого словаря:
+
+```json
+"priceInvalid": "Введи число, например {example}"
+```
+
+В `values`, `fieldErrors` и форму поле добавляется так же, как `email`. Только `saveMessage` теперь получает число, и тип его аргумента — `z.output<ReturnType<typeof buildContactSchema>>` вместо `ContactValues`. Тесту `contact-schema.test.ts` тоже нужны локаль и цена, иначе сборка остановится на проверке типов.
+
+| Ввели | ru, uk, fr | en | de |
+|---|---|---|---|
+| `12,50` или `12.50` | 12.5 | 12.5 | 12.5 |
+| `1 200,5` | 1200.5 | ошибка | ошибка |
+| `1,200` | ошибка | 1200 | ошибка |
+| `1.200` | ошибка | ошибка | 1200 |
+
+- **Подходят и запятая, и точка.** На цифровой клавиатуре iPhone знак только один, и зависит он от региона телефона, а не от страницы. С украинским регионом это запятая и на `/en`: ответь там на `12,50` ошибкой, и копейки ввести будет нечем.
+- **Три цифры после знака — тысячи или ошибка.** `1.200` для немца 1200, для русского 1,2, поэтому на `/ru` функция такое число не принимает. Для веса или курса с тремя знаками она не подходит.
+- **Минус и цифры кроме `0–9` — ошибка.** Для арабского и фарси до разбора замени `٠–٩` и `۰–۹` на `0–9`, а знак `٫` на точку.
+
+Проверено в Chromium, Firefox и WebKit, с JavaScript и без него, клавиатура — только в симуляторе iOS 26.
+
 ## Письмо на языке получателя
 
 После валидации action сохраняет обращение и отправляет подтверждение ([actions.ts](../src/features/contact/api/actions.ts)):

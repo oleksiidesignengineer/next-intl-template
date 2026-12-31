@@ -321,7 +321,7 @@ function isProtected(pathname: string) {
   return PROTECTED_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`))
 }
 
-export default function proxy(request: NextRequest) {
+function guard(request: NextRequest, signedIn: boolean) {
   const response = handleI18nRouting(request)
 
   // A redirect (/en/admin → /admin, / → /ru) is checked when the browser
@@ -335,14 +335,21 @@ export default function proxy(request: NextRequest) {
   const [, locale, ...rest] = target.pathname.split('/')
   const pathname = `/${rest.join('/')}`
 
-  // Optimistic check (cookie presence only). Verify the session again where
-  // the data is read: Server Components, Server Actions, Route Handlers.
-  if (hasLocale(routing.locales, locale) && isProtected(pathname) && !request.cookies.has('session')) {
+  if (hasLocale(routing.locales, locale) && isProtected(pathname) && !signedIn) {
     // next-intl normalizes this URL on the next pass (/en/login → /login).
-    return NextResponse.redirect(new URL(`/${locale}/login`, request.url))
+    const login = new URL(`/${locale}/login`, request.url)
+    // The canonical path (/account), not the address bar (/ru/akkaunt).
+    login.searchParams.set('returnTo', pathname + request.nextUrl.search)
+    return NextResponse.redirect(login)
   }
 
   return response
+}
+
+export default function proxy(request: NextRequest) {
+  // Optimistic check (cookie presence only). Verify the session again where
+  // the data is read: Server Components, Server Actions, Route Handlers.
+  return guard(request, request.cookies.has('session'))
 }
 
 export const config = {
@@ -350,7 +357,7 @@ export const config = {
 }
 ```
 
-Пример проверен `tsc`, ESLint и production-сборкой с Cache Components в копии шаблона. В копию добавили страницы `admin`, `admin/users`, `account`, `login` и запись `'/account': { en: '/account', ru: '/akkaunt', uk: '/обліковий-запис' }` в `pathnames`. Результаты без cookie `session`:
+Пример проверен `tsc`, ESLint и production-сборкой с Cache Components в копии шаблона. В копию добавили страницы `admin`, `admin/users`, `account`, `login` и запись `'/account': { en: '/account', ru: '/akkaunt', uk: '/обліковий-запис' }` в `pathnames`. Результаты без cookie `session` (к адресу логина добавляется ещё `?returnTo=…`, в таблице он опущен):
 
 | Запрос | Ответ |
 |---|---|
@@ -404,6 +411,36 @@ async function Dashboard() {
 
 - всё, что вне `<Suspense>`, попадает в общую статическую оболочку. Личные данные рендери только после `verifySession()`;
 - `redirect()` под `<Suspense>` срабатывает, когда ответ уже начался: поддельная cookie получает 200, а на `/ru/login` уводят роутер и `<meta http-equiv="refresh">`. Настоящий 307 отдаёт только proxy.
+
+#### `returnTo` и библиотека входа
+
+Человек открыл `/ru/akkaunt?tab=1`, вошёл и ждёт свой аккаунт, а не главную. Поэтому `guard` дописывает к адресу логина `returnTo=/account?tab=1`: канонический путь, без префикса и локализованного сегмента. После входа язык может смениться на язык профиля, и `/account` станет `/uk/обліковий-запис`. Адресу `/ru/akkaunt` достался бы второй префикс.
+
+`returnTo` приходит от посетителя, и подставлять его в `redirect` без проверки нельзя. Форма, проверка и сам переход — в [13-locale-persistence.md](./13-locale-persistence.md#вернуть-на-страницу-с-которой-увели).
+
+С готовой библиотекой меняется только экспорт по умолчанию. **Better Auth** (1.7.32):
+
+```ts
+import { getSessionCookie } from 'better-auth/cookies'
+
+export default function proxy(request: NextRequest) {
+  return guard(request, getSessionCookie(request) !== null)
+}
+```
+
+`getSessionCookie` смотрит только, есть ли cookie, и настроек библиотеки не читает. Поменял `cookiePrefix` или имя cookie — передай их вторым аргументом: `getSessionCookie(request, { cookiePrefix: 'shop' })`.
+
+**Auth.js v5** (всё ещё бета, 5.0.0-beta.32), где `src/auth.ts` экспортирует `auth` из `NextAuth({ … })`:
+
+```ts
+import { auth } from './auth'
+
+export default auth((request) => guard(request, request.auth !== null))
+```
+
+Эта обёртка читает саму сессию, поэтому поддельная cookie тоже уводит на логин. Плата: свои cookie она ставит и на публичных страницах. Новый посетитель получает `authjs.csrf-token` и `authjs.callback-url`, а вошедший — обновлённую `authjs.session-token` с каждым ответом (сессия в JWT). На `/about` рядом с ней стоит `Cache-Control: s-maxage=31536000`: CDN, который кеширует ответ вместе с `Set-Cookie`, раздаст чужую сессию. Проверь это правило до релиза ([подробнее про CDN](./13-locale-persistence.md#cdn-и-кеширование)).
+
+Оба варианта проверены на production-сборке с настоящими пакетами: без сессии 307 на логин с `returnTo`, с сессией 200, cookie `NEXT_LOCALE` на месте. Clerk и Supabase не проверялись.
 
 ### Композиция: CSP с nonce
 

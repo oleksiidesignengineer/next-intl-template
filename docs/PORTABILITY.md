@@ -4,7 +4,9 @@
 
 Шаги пройдены на свежем приложении `create-next-app` 16.5.3 в двух вариантах: с `--src-dir` и с настройками по умолчанию, без `src/`. В обоих проходят `typecheck`, `lint`, `check:translations`, unit-тесты, сборка и e2e в трёх браузерах.
 
-Есть два стартовых положения:
+Проекта ещё нет, и ты начинаешь с копии шаблона? Тебе нужен только раздел [«Свой продукт из шаблона»](#свой-продукт-из-шаблона).
+
+В существующем проекте есть два стартовых положения:
 
 - **A. В проекте нет i18n.** Иди по шагам 0–10.
 - **B. next-intl уже стоит по старой схеме** (`setRequestLocale`, `requestLocale`, `app/layout.tsx` над `[locale]`, `middleware.ts`). Сначала прочитай раздел [«Миграция со старой схемы next-intl»](#миграция-со-старой-схемы-next-intl), потом сверяйся с шагами.
@@ -16,7 +18,7 @@
 - **Next.js ≥ 16.4.** `next/root-params`, на котором держится `request.ts`, появился в 16.3, `ensureStatic` для страниц со slug — в 16.4. next-intl нужен 4.16 или новее: на 4.15 ссылки с query молча портятся. Node.js ≥ 24. TypeScript подходит и из `create-next-app` (`^5`, проверено на 5.9.3), и 6.0 из шаблона. Версии стека смотри в [package.json](../package.json).
 - **Cache Components.** Шаблон рассчитан на `cacheComponents: true` и `partialPrefetching: true`. `create-next-app` 16.5 включает их сам, тогда ничего менять не нужно. В живом проекте без этих флагов есть два пути. Включить — по [руководству Next.js](https://nextjs.org/docs/app/guides/migrating-to-cache-components), отдельно от локализации. Или оставить выключенными и убрать из скопированных файлов то, что без них не собирается: `instant`, `ensureStatic` и `'use cache'`. Список — в [02-app-router.md](./02-app-router.md#если-проект-не-может-включить-cache-components).
 - **App Router.** Ключ `i18n` в `next.config` (i18n Pages Router) удали: плагин next-intl предупредит о конфликте, а `next build` упадёт.
-- **Нет `output: 'export'`.** При статическом экспорте proxy не работает. next-intl тогда требует префикс у всех локалей, не умеет определять язык и не поддерживает `pathnames`. Шаблон держится на proxy, так что в таком проекте его схему придётся упростить (документация next-intl, «Usage without proxy»).
+- **Нет `output: 'export'`.** При статическом экспорте proxy не работает. next-intl тогда требует префикс у всех локалей, не умеет определять язык и не поддерживает `pathnames`. Cache Components с экспортом тоже не работают. Шаблон держится на proxy, так что в таком проекте его схему придётся упростить: готовый список правок — в [08-pathnames.md](./08-pathnames.md#статический-экспорт-output-export).
 - **Корневой layout переедет** в `app/[locale]/layout.tsx`, а `app/layout.tsx` исчезнет. Если какие-то разделы должны остаться без локали (админка, вебхуки, документация), реши это сейчас: см. [«Нелокализованные разделы»](#нелокализованные-разделы).
 - **Решения по маршрутизации:** `localePrefix` (`'as-needed'` как в шаблоне или `'always'`), нужны ли локализованные URL (`pathnames`), политика cookie. Компромиссы описаны в [08-pathnames.md](./08-pathnames.md) и [13-locale-persistence.md](./13-locale-persistence.md). Менять это после выкладки дорого: меняются URL.
 
@@ -198,7 +200,7 @@ Server Action, который вызывает `getTranslations('ns')` без л
 Если часть страниц должна жить без `[locale]` (например, `/admin`), ей нужен **свой** корневой layout. Полный разбор с кодом — в [02-app-router.md](./02-app-router.md#если-нужен-раздел-без-локали). Коротко:
 
 - layout клади под статический сегмент: `app/(admin)/admin/layout.tsx`. Прямо в группе (`app/(admin)/layout.tsx`) он ломает типы `next/root-params`, и сборка падает;
-- в `request.ts` отличай «маршрут без локали» (`undefined`) от «неверной локали», иначе любой вызов next-intl оттуда закончится `notFound()`;
+- в `request.ts` отличай «маршрут без локали» (`undefined`) от «неверной локали», иначе любой вызов next-intl оттуда закончится `notFound()`. Раздел может говорить и на языке пользователя: [рецепт](./02-app-router.md#раздел-на-языке-пользователя);
 - исключи эти пути из matcher proxy (шаг 5);
 - переход между разными корневыми layout — полная перезагрузка страницы.
 
@@ -245,12 +247,90 @@ Server Action, который вызывает `getTranslations('ns')` без л
 
 В `no-restricted-imports` ([eslint.config.mjs](../eslint.config.mjs)) две части: `paths` запрещают `next/link` и навигацию из `next/navigation` (шаг 7, нужны и без FSD), `patterns` — границы FSD-слайсов. Без FSD переноси только `paths` и правило `no-restricted-syntax` (шаг 6).
 
+## Свой продукт из шаблона
+
+Проекта ещё нет, и ты начинаешь с копии этого репозитория. Порядок пройден от `git clone` до зелёных проверок в трёх браузерах, с двумя языками и в трёх вариантах: главная и `/about`, только главная, главная с `/about` и блогом.
+
+### 1. Начни свою историю в git
+
+```bash
+git clone <адрес шаблона> my-product && cd my-product
+rm -rf .git && git init -b main
+git add -A && git commit -m "next-intl template" && git tag template
+npm install
+```
+
+Тег `template` хранит всё, что ты дальше удалишь: `git show template:src/features/contact/ui/ContactForm.tsx`. Отправляй его вместе с веткой: `git push -u origin main template`. В `AGENTS.md` допиши строку, иначе AI-агент будет искать удалённые образцы:
+
+```md
+- Образцы, которых в проекте уже нет (форма, письмо, блог, RSS, демо, `docs/`), лежат в теге `template`: `git show 'template:<путь>'`.
+```
+
+### 2. Удали демо
+
+Команды — для bash и zsh:
+
+```bash
+rm -r 'src/app/[locale]'/{demo,blog,contact} src/entities/post src/features/contact src/shared/seo/feed.ts
+rm tests/e2e/blog.spec.ts tests/unit/{contact-form.test.tsx,contact-schema.test.ts,feed.test.ts}
+npm uninstall zod
+```
+
+Страницу `/about` оставь, свой текст впишешь на шаге 3: на ней держатся проверки локализованных URL. Нужен блог — не удаляй `blog`, `entities/post`, `feed.ts`, `blog.spec.ts`, `feed.test.ts`, а в словарях namespace `blog` и ключ `header.blog`.
+
+Из каждого словаря убери namespace `plurals`, `formats`, `errorsDemo`, `blog`, `contact`, `contactForm`, `contactEmail`. **Убери и подписи ссылок:** `blog`, `contact`, `plurals`, `formats` в `header` и `plurals`, `formats`, `errors` в `home.links`. `href` — обычная строка, поэтому ссылку на удалённую страницу typecheck и сборка не замечают, её находит только e2e (`links.spec.ts`). Без подписи она становится ошибкой типов сразу.
+
+Теперь `npm run typecheck` покажет, что поправить:
+
+| Файл | Что сделать |
+|---|---|
+| `SiteHeader.tsx` и `[locale]/page.tsx` | Убрать пункты меню и ссылки на удалённые страницы |
+| `src/app/sitemap.ts` | Без блога убрать импорт `@/entities/post` и строку с `getAllPosts`. В `STATIC_PAGES` оставить только свои адреса: про этот список typecheck молчит, упадёт e2e |
+| `tests/unit/messages.test.ts` | Убрать `describe('confirmation email')` и импорты для него |
+| `tests/unit/i18n-types.ts` | Подставить свой namespace, например `home`. Вызов `t('items', …)` с комментарием над ним убрать и вернуть с первым своим сообщением, где есть `plural`. Если оставить `items`, typecheck зелёный, но вид аргумента больше не проверяет: ошибку там даёт уже неизвестный ключ |
+
+В `tests/e2e` часть тестов открывает демо-страницы. Строки со звёздочкой пропусти, если оставил блог:
+
+| Файл | Тест | Что сделать |
+|---|---|---|
+| `i18n.spec.ts` | «ICU demos», вся группа | удалить |
+| | «opens the same post under its own slug» * | удалить |
+| | «the menu marks the open page and its section» * | убрать адрес поста |
+| | «replaces the history entry» * | `/blog` → `/`, в конце ждать адрес и заголовок главной |
+| `routing.spec.ts` | «the shared Link localizes pathnames…» | удалить |
+| | «unknown blog slug…», «a slug with a literal percent sign…» * | удалить: без блога они зелёные, но проверяют обычную 404 |
+| | «requests of the client router…», «the NEXT_LOCALE cookie wins…», «the default locale prefix is removed» * | `/blog` → `/about` |
+| `seo.spec.ts` | «demo pages are noindex…» | удалить |
+| | «title uses the layout template» | `/ru/contact` → `/ru/o-nas`, заголовок — «О шаблоне» |
+| | «one \<url> per page per locale…» | оставить в списке свои адреса |
+| | «each page has its own localized OpenGraph tags…» * | адрес и тексты поста → `/uk/pro-nas` |
+| | «the OG image and the feed are prerendered…» * | убрать две строки про `feed` |
+| `forms-errors.spec.ts` | все, кроме последнего («global-error…») | удалить |
+
+Поставь браузеры для e2e (`npx playwright install`), прогони [все проверки](./15-production-checklist.md#финальный-прогон) и сделай коммит, пока тексты и языки ещё старые: так видно, что сломало удаление, а что — твои правки.
+
+### 3. Впиши своё
+
+- **Языки.** Шаги — в [AGENTS.md](../AGENTS.md#добавление-новой-локали), там же про удаление локали. Редиректы со старых адресов новому сайту не нужны.
+- **Тексты.** Namespace `site`, `home`, `about` и `header` в каждом словаре, `src/app/favicon.ico`, README, `npm pkg set name=my-product`.
+- **`SITE_URL`, часовой пояс и валюта** — [первый раздел чек-листа](./15-production-checklist.md#1-окружение-и-сборка).
+- **Toast.** Без формы его никто не вызывает. Убери `<Toaster>` из `[locale]/layout.tsx`, `common.notifications` из словарей и пакет `sonner`: на каждой странице станет на 9 КБ JavaScript меньше (gzip).
+- **`docs/`** можно удалить: проверки в эту папку не заглядывают, а в теге она остаётся.
+
+Потом поправь тесты: адреса и тексты в них записаны буквально. Большую часть меняет поиск с заменой: адреса (`/ru/o-nas`, в регулярках `\/ru\/o-nas`), коды (`ru-RU`, `NEXT_LOCALE=ru`), названия языков (`Русский`) и тексты (`О шаблоне`, `Страница не найдена`, `next-intl template`). Руками — два места:
+
+- Списки, где стоят все языки: `cases` в `routing.spec.ts`, `expected` и `og:locale:alternate` в `seo.spec.ts`, названия языков в «is server-rendered with native language names». Убери строку удалённого языка.
+- Тесты, которые переключают русский на украинский: «works from the keyboard…», «takes no second choice…», «is a menu of links» и «global-error…». Если языков осталось два, после замены они переключают украинский на него же. «works from the keyboard…» и «is a menu of links» при этом зелёные, но ничего не проверяют. Поставь целью язык по умолчанию. В «takes no second choice…» поменяй и адрес в `page.route`: `'**/uk/**'` → `'**/about**'`. Со старым адресом тест падает не в каждом браузере.
+
+Тесты в `blog.spec.ts` написаны под посты шаблона. Если блог остался, держи среди своих постов один с разным slug у каждого языка и один без перевода и подставь в тесты их адреса и заголовки.
+
+**Страница `/about` не нужна совсем?** Проще заменить её другой страницей с разным URL у языков: на `/about` держится больше двадцати тестов e2e. Если таких страниц у тебя нет, убери из `routing.ts` весь ключ `pathnames`. С пустым `pathnames: {}` тип пути превращается в `never`, и typecheck падает в `NavLink.tsx`.
+
 ## Не переносить: демо
 
 Эти файлы существуют, чтобы показать паттерны. В реальный проект их не копируют:
 
-- `src/entities/post/` — захардкоженный блог; `src/features/contact/` — демо-форма (Server Action + zod) и письмо-подтверждение. Как паттерн смотри [12-server-actions.md](./12-server-actions.md).
+- Всё, что удаляют команды из [«Свой продукт из шаблона»](#2-удали-демо), и перечисленные там namespace. Как паттерн форму смотри в [12-server-actions.md](./12-server-actions.md).
+- `src/app/[locale]/about/` и namespace `home`, `about`, `header`.
 - `src/widgets/site-header/` — демо-шапка. Полезна как пример, как передать `LangSwitcher` подписи пропами и отметить открытую страницу в меню (`NavLink.tsx`).
-- `src/app/[locale]/{about,blog,contact,demo}/`, их `_components/` и `blog/rss.xml/`.
-- Namespace демо в `messages/*.json`: `home`, `about`, `plurals`, `formats`, `errorsDemo`, `blog`, `contact`, `contactForm`, `contactEmail`, `header`.
 - Спеки `tests/e2e/*.spec.ts` — по списку из [шага 10](#10-проверки-и-ci).

@@ -254,6 +254,165 @@ Sitemap получает ту же карту (`entriesFor(getPostHrefs(post))`)
 
 Если непереведённых страниц большинство (форум, отзывы), Google описывает другой вариант: hreflang между версиями, у которых переведён только шаблон.
 
+## Страница есть не на всех языках
+
+Акция, вакансия или условия бывают только для одного рынка: `/promo` есть на английском и русском, а на украинском её нет. Перечисли языки в одной карте. По ней работают сама страница, hreflang, sitemap и меню:
+
+```ts
+// example: src/shared/config/pages.ts
+import type { Locale } from 'next-intl'
+
+/** The languages the page exists in. */
+export const PROMO_HREFS: Partial<Record<Locale, string>> = { en: '/promo', ru: '/promo' }
+```
+
+```tsx
+// example: src/app/[locale]/promo/page.tsx
+import { getLocale, getTranslations } from 'next-intl/server'
+
+import { PROMO_HREFS } from '@/shared/config/pages'
+import { internalHref, redirect } from '@/shared/i18n/navigation'
+import { buildPageMetadata } from '@/shared/seo/metadata'
+
+export async function generateMetadata() {
+  const t = await getTranslations('promo')
+  return buildPageMetadata({ href: PROMO_HREFS, title: t('title'), description: t('description') })
+}
+
+export default async function PromoPage() {
+  const locale = await getLocale()
+  // The language switcher and the proxy lead here from the other languages.
+  if (!PROMO_HREFS[locale]) redirect({ href: internalHref('/'), locale })
+
+  const t = await getTranslations('promo')
+  return <h1 className="text-3xl font-bold">{t('title')}</h1>
+}
+```
+
+Ещё два места:
+
+```ts
+// example: src/app/sitemap.ts — a type instead of `as const`, or the map doesn't fit
+const STATIC_PAGES: readonly LocalizedHref[] = ['/', '/about', '/blog', '/contact', PROMO_HREFS]
+```
+
+```tsx
+// example: the menu in SiteHeader.tsx
+{PROMO_HREFS[await getLocale()] && <Link href="/promo">{t('promo')}</Link>}
+```
+
+`/promo` и `/ru/promo` отвечают 200, в hreflang и sitemap только `en`, `ru` и `x-default`. `/uk/promo` отвечает 307 на `/uk`. Редирект нужен, потому что сюда приходят по рабочим ссылкам: на `/uk/promo` ведёт переключатель языка, и туда же proxy уводит украинский браузер с присланной `/promo`.
+
+- **Вместо редиректа можно вызвать `notFound()`**, но тогда рабочая ссылка кончится 404. Заголовок вкладки для неё верни из `generateMetadata`, [как у поста](#generatemetadata), и убери `/uk/promo` из `PAGES` в [fixtures.ts](../tests/e2e/fixtures.ts): обход ждёт от каждой страницы 200.
+- **Текст полезен и на чужом языке?** Покажи оригинал, как [пост без перевода](#пост-переведён-не-на-все-языки).
+- **`check:translations` попросит `promo` и в `uk.json`.** С `--allow-missing`, как в CI, это замечание, без флага — ошибка.
+- **`next dev` на `/uk/promo` пишет в терминал** «Could not validate `instant` because an error prevented the target segment from rendering» с причиной `NEXT_REDIRECT`. Это сам редирект, сборке он не мешает.
+
+### Список по страницам: `/blog/page/2`
+
+Постов стало много, и список пора делить. Номер страницы держи в пути, а не в `?page=2`: иначе canonical [уйдёт из `<head>`](./07-metadata-seo.md#canonical-уехал-из-head-страница-читает-searchparams). Вторая трудность — разная длина: в английском блоге две страницы, в украинском одна, и hreflang с английской второй не должен вести на украинскую, которой нет.
+
+```ts
+// example: add to src/entities/post/api/posts.ts and export both from index.ts
+import { routing } from '@/shared/i18n/routing'
+
+const PAGE_SIZE = 2
+
+/** One page of the list and the number of pages in this language. */
+export function getPostsPage(locale: Locale, page: number) {
+  const posts = getPosts(locale)
+  return {
+    posts: posts.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+    pageCount: Math.max(1, Math.ceil(posts.length / PAGE_SIZE)),
+  }
+}
+
+/** Only the languages whose list is long enough to have this page. */
+export function getPageHrefs(page: number): Partial<Record<Locale, string>> {
+  return Object.fromEntries(
+    routing.locales
+      .filter((locale) => page <= getPostsPage(locale, page).pageCount)
+      .map((locale) => [locale, page === 1 ? '/blog' : `/blog/page/${page}`])
+  )
+}
+```
+
+```tsx
+// example: src/app/[locale]/blog/page/[page]/page.tsx
+import { getLocale, getTranslations } from 'next-intl/server'
+import { notFound } from 'next/navigation'
+
+import { getPageHrefs, getPostsPage } from '@/entities/post'
+import { internalHref, redirect } from '@/shared/i18n/navigation'
+import { buildPageMetadata } from '@/shared/seo/metadata'
+import Link from '@/shared/ui/Link'
+
+type Props = PageProps<'/[locale]/blog/page/[page]'>
+
+export async function generateStaticParams() {
+  const { pageCount } = getPostsPage(await getLocale(), 1)
+  return Array.from({ length: pageCount }, (_, index) => ({ page: String(index + 1) }))
+}
+
+// Both as in blog/[slug]/page.tsx: a number past the end is a real 404.
+export const ensureStatic = 'navigation'
+export const instant = false
+
+async function getPageNumber(params: Props['params']): Promise<number> {
+  const { page } = await params
+  // '02' and '2.0' would be copies of page 2; no language has a page NaN.
+  return /^[1-9]\d*$/.test(page) ? Number(page) : NaN
+}
+
+export async function generateMetadata({ params }: Props) {
+  const page = await getPageNumber(params)
+  const hrefs = getPageHrefs(page)
+  if (!hrefs[await getLocale()]) {
+    return { title: (await getTranslations('notFound'))('title') }
+  }
+
+  const t = await getTranslations('blog')
+  return buildPageMetadata({ href: hrefs, title: `${t('title')} – ${page}`, description: t('intro') })
+}
+
+export default async function BlogListPage({ params }: Props) {
+  const page = await getPageNumber(params)
+  const locale = await getLocale()
+  const hrefs = getPageHrefs(page)
+  if (!hrefs[locale]) {
+    // The page exists in another language: the language switcher and the proxy
+    // lead here, so show the start of the list instead of a 404.
+    if (Object.keys(hrefs).length > 0) redirect({ href: internalHref('/blog'), locale })
+    notFound()
+  }
+
+  // The heading and the markup of a post are the same as in blog/page.tsx.
+  return (
+    <ul>
+      {getPostsPage(locale, page).posts.map((post) => (
+        <li key={post.slug}>
+          <Link href={post.href} prefetch>
+            {post.title}
+          </Link>
+        </li>
+      ))}
+    </ul>
+  )
+}
+```
+
+Первая страница — сам `/blog`: возьми там `getPostsPage(await getLocale(), 1)`, а ссылку на `/blog/page/2` показывай, только если `pageCount` больше 1: в украинском блоге второй страницы нет. Адрес `/blog/page/1` тоже собирается, потому что [пустой список останавливает сборку](#пустой-список-останавливает-сборку), но canonical у него ведёт на `/blog`. Остальные страницы добавь в sitemap:
+
+```ts
+// example: src/app/sitemap.ts
+const pageCount = Math.max(...routing.locales.map((locale) => getPostsPage(locale, 1).pageCount))
+
+// in the returned array; page 1 is /blog
+...Array.from({ length: pageCount - 1 }, (_, index) => getPageHrefs(index + 2)).flatMap(entriesFor),
+```
+
+С тремя постами шаблона и `PAGE_SIZE = 2` выходит так: `/blog/page/2` отвечает 200, в hreflang `en` и `ru`; `/uk/blog/page/2` — 307 на `/uk/blog`; `/blog/page/3` и `/blog/page/02` — 404. e2e проходят в трёх браузерах, кроме теста ленты: он сравнивает RSS со списком на `/blog`, а там теперь только первая страница. Замени в [blog.spec.ts](../tests/e2e/blog.spec.ts) `expect(links)` на `expect(links.slice(0, hrefs.length))`.
+
 ## 404 при неизвестном slug
 
 `findPost` ничего не нашёл — страница вызывает `notFound()`, и рендерится [src/app/[locale]/not-found.tsx](../src/app/[locale]/not-found.tsx) с шапкой и правильным `lang`. По e2e `/uk/blog/<неизвестный slug>` отвечает 404 с первого запроса, с заголовком «Сторінку не знайдено» на странице и во вкладке. Содержимое появляется в браузере, HTML с сервера — пустая оболочка ([09-error-pages.md](./09-error-pages.md)).

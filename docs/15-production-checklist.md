@@ -9,7 +9,7 @@
 - [ ] **e2e запускаются с тем же `SITE_URL`, что и сборка.** Тесты сверяют с ним canonical, hreflang и sitemap ([fixtures.ts](../tests/e2e/fixtures.ts)).
 - [ ] **В [formats.ts](../src/shared/i18n/formats.ts) стоят свой `TIME_ZONE` и своя валюта.** В шаблоне это `'Europe/Kyiv'` и `currency: 'EUR'`. Если зону не задать, используется зона машины, на которой идёт сборка, и в SSG она попадает прямо в HTML. Подробнее в [05-formatting.md](./05-formatting.md).
 - [ ] **У сборки есть доступ к Google Fonts.** Он нужен и `next/font/google` в layout, и загрузчику шрифта OG-картинки. Если сборка изолирована от сети, держи шрифты в репозитории: в layout подключай их через `next/font/local`, а для OG-картинки читай `.ttf` в `loadGoogleFont` через `fs.readFile`, оставив там `'use cache'` ([07-metadata-seo.md](./07-metadata-seo.md#opengraph-картинка-для-каждой-локали)).
-- [ ] **Демо удалено:** `/demo/*`, блог с RSS, контактная форма с письмом и их namespace в `messages/*.json`. Полный список — в [PORTABILITY.md](./PORTABILITY.md). После удаления исправь то, на что укажет `npm run typecheck`, и то, чего он не видит: `STATIC_PAGES` в `sitemap.ts` (иначе в sitemap останутся адреса с 404), `/about` в `pathnames`, `src/shared/seo/feed.ts`, зависимость `zod`.
+- [ ] **Демо удалено, ссылок на него нет.** В меню, на главной и в `/sitemap.xml` только свои страницы. Что удалить и какие тесты поправить — в [PORTABILITY.md](./PORTABILITY.md#свой-продукт-из-шаблона).
 
 ## 2. Откуда берётся локаль
 
@@ -45,7 +45,7 @@
 - [ ] **Ссылка на пост на одном языке открывается браузером на другом.** Proxy уводит `/blog/hello-world` из русского браузера на `/ru/blog/hello-world`. Если slug у языков разные, `generateStaticParams` отдаёт slug только своей локали, а чужой slug рендерится по первому запросу и редиректит на свой. Для этого работающему серверу нужен доступ к CMS. Где по запросу не рендерится ничего (`output: 'export'`, `dynamicParams = false`), верни slug всех языков. Непереведённый пост показывает оригинал с `canonical` на него, а не 404. Подробнее в [11-dynamic-routes.md](./11-dynamic-routes.md).
 - [ ] **Служебные страницы помечены `noindex: true` и не попали в sitemap.**
 - [ ] **hreflang приходит только из metadata и sitemap.** `alternateLinks: false` остаётся: заголовок `Link` от proxy строился бы от хоста запроса, а не от `SITE_URL`.
-- [ ] **После деплоя проверено вживую:** canonical и hreflang в `<head>`, `/sitemap.xml`, `/robots.txt` и `/<locale>/opengraph-image`. Все URL должны быть на боевом домене, картинка не должна редиректить для дефолтной локали, а `/xx/opengraph-image` должен отвечать 404.
+- [ ] **После деплоя проверено вживую:** canonical и hreflang в `<head>` (в `<body>` они у страниц, где `generateMetadata` читает `searchParams` или `cookies()`, [выходы здесь](./07-metadata-seo.md#canonical-уехал-из-head-страница-читает-searchparams)), `/sitemap.xml`, `/robots.txt` и `/<locale>/opengraph-image`. Все URL должны быть на боевом домене, картинка не должна редиректить для дефолтной локали, а `/xx/opengraph-image` должен отвечать 404.
 
 ## 6. Ошибки и 404
 
@@ -59,7 +59,7 @@
   - `useEffect` в [error.tsx](../src/app/[locale]/error.tsx) и [global-error.tsx](../src/app/global-error.tsx) — ошибки, которые показал пользователю boundary. По `digest` серверная ошибка находится в логах;
   - `catch` в [actions.ts](../src/features/contact/api/actions.ts) и в [ContactForm.tsx](../src/features/contact/ui/ContactForm.tsx) — обращение не сохранилось, письмо не ушло, запрос не дошёл до сервера;
   - ошибки next-intl в Client Components. `onError` из `request.ts` до клиента не доходит, потому что функции не сериализуются. Нужен клиентский провайдер с `onError`: паттерн `IntlErrorHandlingProvider` из [документации next-intl](https://next-intl.dev/docs/usage/configuration#nextintlclientprovider-non-serializable-props), с `locale={useLocale()}`: без него сборка падает ([03-translations.md](./03-translations.md#ошибки-и-fallback-на-клиенте)). Поставь его внутрь `<ClientMessages>` в layout, тогда вложенные `<ClientMessages>` страниц унаследуют его `onError`: `IntlProvider` в use-intl берёт `onError || prevContext?.onError`. В шаблоне такой провайдер не подключён;
-  - остальные серверные ошибки (рендер, Route Handlers, Server Actions) — `onRequestError` в `src/instrumentation.ts` (документация Next.js, `instrumentation.md`). Ошибки proxy он не получает (Next.js 16.5.3): оберни код в `proxy.ts` в `try/catch` или следи за логом сервера.
+  - остальные серверные ошибки (рендер, Route Handlers, Server Actions) — `onRequestError` в `src/instrumentation.ts` (код с языком ошибки — в [09-error-pages.md](./09-error-pages.md#язык-в-аналитике-и-отчётах-об-ошибках)). Ошибки proxy он не получает (Next.js 16.5.3): оберни код в `proxy.ts` в `try/catch` или следи за логом сервера.
 
 ## 7. Новая локаль
 
@@ -67,7 +67,7 @@
 
 - [ ] в каждой записи `pathnames` есть путь новой локали. Без него она молча получит внутренний, `/de/about`;
 - [ ] шрифт страницы: в DevTools → Computed → Rendered Fonts стоит нужный, а не запасной Arial ([10-faq.md](./10-faq.md#как-добавить-новую-локаль));
-- [ ] OG-картинка. Посмотри на неё глазами: недостающие буквы `next/og` молча берёт из другого шрифта. Для RTL-локали возьми готовый PNG: порядок слов `next/og` не соблюдает ([07-metadata-seo.md](./07-metadata-seo.md#opengraph-картинка-для-каждой-локали));
+- [ ] OG-картинка. Посмотри на неё глазами: недостающие буквы `next/og` молча берёт из другого шрифта. Для арабского, иврита, хинди и тайского возьми готовый PNG: `next/og` рисует их с ошибками ([07-metadata-seo.md](./07-metadata-seo.md#opengraph-картинка-для-каждой-локали));
 - [ ] для RTL-локали — отступы, иконки и поля форм ([10-faq.md](./10-faq.md#как-поддержать-rtl-арабский-иврит));
 - [ ] название языка в переключателе: `LOCALE_NATIVE_NAMES` вычисляется через `Intl.DisplayNames`, посмотри, как оно выглядит;
 - [ ] e2e прогнаны. Править их не нужно: общие проверки подхватят локаль сами, включая ширину 360 px. Переводы длиннее английского текста не должны давать горизонтальный скролл.

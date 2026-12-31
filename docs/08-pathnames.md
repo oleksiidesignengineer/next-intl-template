@@ -90,10 +90,11 @@ pathnames: {
 
 Ниже реальное поведение шаблона (production-сборка):
 
-- **URL без префикса нестабилен для конкретного пользователя.** `/about` с `Accept-Language: ru` даёт 307 → `/ru/o-nas`. `/` с `Cookie: NEXT_LOCALE=uk` даёт 307 → `/uk`. Если поделиться английской ссылкой, у человека с русским браузером она откроется по-русски. Поэтому у каждой страницы должна быть версия в каждой локали, иначе верная ссылка приведёт на 404 ([11-dynamic-routes.md](./11-dynamic-routes.md#чужой-slug-редирект-на-свой)). Googlebot `Accept-Language` не присылает и видит английскую версию.
+- **URL без префикса нестабилен для конкретного пользователя.** `/about` с `Accept-Language: ru` даёт 307 → `/ru/o-nas`. `/` с `Cookie: NEXT_LOCALE=uk` даёт 307 → `/uk`. Если поделиться английской ссылкой, у человека с русским браузером она откроется по-русски. Поэтому у каждой страницы должна быть версия в каждой локали, иначе верная ссылка приведёт на 404 ([11-dynamic-routes.md](./11-dynamic-routes.md#чужой-slug-редирект-на-свой)). Версии нет — [поставь редирект](./11-dynamic-routes.md#страница-есть-не-на-всех-языках). Googlebot `Accept-Language` не присылает и видит английскую версию.
 - **Редирект по языку получает только загрузка страницы.** Префетчи и клики клиентского роутера остаются на языке своего URL, зачем — в [01-setup.md](./01-setup.md#7-srcproxyts).
 - **Если браузер блокирует cookie, на дефолтную локаль не перейти:** `/en/about` → `/about` → `/ru/o-nas`, как и с `localeCookie: false`. Если это важно, бери `localePrefix: 'always'` или `localeDetection: false`.
 - **Лишний префикс дефолтной локали убирается редиректом.** `/en/about` → 307 → `/about`. На document-запросе proxy заодно переписывает cookie на `en`, если она указывала на другую локаль.
+- **Не меняй этот 307 на 308**, даже если о постоянном редиректе просит SEO-специалист. Chromium запоминает 308, и `/en/about` больше не доходит до proxy, а cookie на `en` переписывает именно он. Посетитель с cookie `ru`, который второй раз открывает английскую ссылку, попадает на `/ru/o-nas`. Firefox и WebKit в той же проверке открывали `/about`. Поисковику адрес называет canonical, он уже ведёт на `/about` (в самом поиске не проверялось).
 - **Явно выбрать дефолтную локаль можно только через `/en/...`.** Это делают `<Link locale>` и `router.replace(..., { locale })`, которые вдобавок пишут cookie на клиенте. Иначе detection по cookie или `Accept-Language` вернёт пользователя обратно. Серверный `redirect({ ..., forcePrefix: true })` cookie не пишет, это делает proxy, если браузер идёт по редиректу document-запросом. Из Server Action при включённом JS это не так: страница откроется на английском, но в адресе останется `/en`, а cookie — старая (проверено). Там cookie ставь сам ([13-locale-persistence.md](./13-locale-persistence.md#после-логина-язык-из-профиля)).
 - **Matcher proxy должен ловить пути без префикса.** В [src/proxy.ts](../src/proxy.ts) так и сделано.
 - **Клиентский роутер не знает о rewrite.** После `/ru` он принимает `/about` за локаль `about`, поэтому в шаблоне стоит `experimental.optimisticRouting: false` ([06-navigation.md](./06-navigation.md#зачем-optimisticrouting-false)).
@@ -206,8 +207,102 @@ domains: [
 
 - **Смена языка между доменами** — полная перезагрузка страницы. Клиентский переход упирается в CORS, Next.js пишет об этом ошибку в консоль и открывает адрес обычной навигацией. Страница и cookie нового домена при этом верные. Cookie у каждого домена своя.
 
+## Статический экспорт (`output: 'export'`)
+
+Лендинг на S3 или GitHub Pages: сервера нет, есть папка `out/` с HTML. Proxy там не работает, и вместе с ним пропадают `/about` без префикса, `/ru/o-nas` и определение языка. Сборка об этом не скажет: с `proxy.ts` и `pathnames` она проходит с одним предупреждением, а ссылки ведут на файлы, которых в `out/` нет. Поэтому сначала упрости схему.
+
+**1. `next.config.ts`.** Убери `cacheComponents`, `partialPrefetching` (с экспортом они не работают), `optimisticRouting` и `headers()` — заголовки теперь настраиваются на хостинге. Добавь:
+
+```ts
+// example: next.config.ts, in nextConfig
+output: 'export',
+// /ru → ru/index.html: any static host can serve it.
+trailingSlash: true,
+```
+
+**2. Маршрутизация.** Удали `src/proxy.ts` и `proxy-matcher.test.ts`, а в `localize-path.test.ts` поправь адреса. `pathnames` удали целиком: с `pathnames: {}` не проходит typecheck.
+
+```ts
+// example: src/shared/i18n/routing.ts
+export const routing = defineRouting({
+  locales: ['en', 'ru', 'uk'],
+  defaultLocale: 'en',
+  localePrefix: 'always',
+  localeDetection: false,
+})
+```
+
+`getPathname` без `pathnames` не ставит завершающий слэш, и адреса в sitemap разошлись бы с canonical:
+
+```ts
+// example: src/shared/i18n/navigation.ts
+export function localizePath(locale: Locale, href: string): string {
+  const { pathname, search, hash } = new URL(getPathname({ locale, href }), 'http://localhost')
+  // getPathname knows nothing about trailingSlash: true.
+  return pathname.replace(/\/?$/, '/') + search + hash
+}
+```
+
+**3. Страницы.**
+
+- Удали `[locale]/[...rest]`: все его адреса заранее не перечислить.
+- Удали страницу `contact` или отправляй форму на внешний сервис: Server Actions в экспорте нет. Убери её из `NAV_ITEMS` и `STATIC_PAGES`.
+- В `blog/[slug]/page.tsx` убери `ensureStatic` и `instant` и верни из `generateStaticParams` [slug всех языков](./11-dynamic-routes.md#если-у-тебя-нет-cache-components). Отрендерить чужой slug по запросу некому, и без этого смена языка на посте кончится 404.
+- В `robots.ts`, `sitemap.ts` и `blog/rss.xml/route.ts` добавь `export const dynamic = 'force-static'`.
+- **Убери `prefetch` со всех ссылок**, в шаблоне он стоит на списке постов (`prefetch={false}` в переключателе языка оставь). В экспорте клик по такой ссылке не делает ничего, и в консоли пусто: так в Chromium, Firefox и WebKit, и для постов, и для обычных страниц.
+
+**4. OG-картинка.** Файл `opengraph-image` в `out/` лежит без расширения, и простой сервер отдаёт его как `application/octet-stream`. Перенеси `opengraph-image.tsx` в `[locale]/og.png/route.tsx`, убери из него `'use cache'` и `cacheLife`, а начало поменяй так:
+
+```tsx
+// example: src/app/[locale]/og.png/route.tsx, instead of `size`, `contentType` and the component
+export const dynamic = 'force-static'
+
+export async function GET(_request: Request, { params }: RouteContext<'/[locale]/og.png'>) {
+```
+
+В [og-image.ts](../src/shared/seo/og-image.ts) путь станет `/${locale}/og.png`.
+
+**5. Стартовая страница.** Язык для `/` теперь выбирает браузер: сначала по cookie, которую ставит переключатель, потом по своим настройкам.
+
+```html
+<!-- example: public/index.html -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Choose your language</title>
+    <script>
+      const known = ['en', 'ru', 'uk'] // routing.locales; the first one is the default
+      const cookie = document.cookie.match(/NEXT_LOCALE=([\w-]+)/)?.[1]
+      const match = [cookie, ...navigator.languages]
+        .map((tag) => known.find((code) => tag === code || tag?.startsWith(code + '-')))
+        .find(Boolean)
+      location.replace(`/${match ?? known[0]}/${location.search}`)
+    </script>
+  </head>
+  <body>
+    <a href="/en/">English</a> <a href="/ru/">Русский</a> <a href="/uk/">Українська</a>
+  </body>
+</html>
+```
+
+Собери и открой результат:
+
+```bash
+npm run build && python3 -m http.server 4000 -d out
+```
+
+`next start` с экспортом не работает, поэтому e2e шаблона нужно перевести на такой же сервер, а проверки proxy из них убрать. В `next dev` корень `/` отвечает 404, открывай сразу `/en/`.
+
+Проверено в трёх браузерах на трёх простых серверах: стартовая страница, меню, посты, смена языка и чужой slug. Все адреса из sitemap отвечают 200. Что останется:
+
+- **`/ru/about` без слэша** зависит от хостинга. Один сервер перенаправит на `/ru/about/`, другой ответит 404, поэтому в рекламу и письма давай адреса со слэшем.
+- **404 одна на все языки**, английская: `404.html` из `src/app/not-found.tsx`.
+- **Чужой slug без JavaScript — пустая страница**: редирект на свой выполняет браузер.
+- На настоящих S3 и GitHub Pages это не проверялось. Если сайт лежит в подкаталоге (`user.github.io/repo`), понадобится ещё [`basePath`](#прочие-опции-кратко), а в `public/index.html` — тот же префикс.
+
 ## Грабли
 
-- **Static export (`output: 'export'`).** Proxy не выполняется, а `pathnames` требует серверных rewrite. Документация next-intl: «You can't use `pathnames`, as these require server-side rewrites». Там же условия для static export: обязателен префикс и не работает detection.
+- **Static export (`output: 'export'`)** собирается и с `pathnames`, но ссылки в нём битые. Что поменять — [выше](#статический-экспорт-output-export).
 - **`revalidatePath` принимает только внутренний путь.** Передавай путь из файловой системы с кодом локали: `/ru/blog/hello-world`, а не `/ru/stati/hello-world`. Дефолтной локали при `as-needed` код тоже нужен: `/en/blog/hello-world`, а не `/blog/hello-world`. Путь из адресной строки ничего не сбрасывает и ошибки не даёт. Проверено на `next start` и для страниц из `generateStaticParams`, и для отрендеренных по запросу. Документация Next.js пишет о rewrites то же самое: «you must pass the **destination** path». Документация next-intl для страниц, отрендеренных по запросу, советует внешний путь (`/de/neuigkeiten/some-article`), замер это не подтвердил.
 - **`revalidatePath` с шаблоном требует второй аргумент.** `revalidatePath('/[locale]/blog/[slug]', 'page')` сбрасывает все локали и slug сразу. Без `'page'` вызов ничего не делает, в логе сервера остаётся только предупреждение. Если пути заранее неизвестны, удобнее теги: [11-dynamic-routes.md](./11-dynamic-routes.md#много-постов).

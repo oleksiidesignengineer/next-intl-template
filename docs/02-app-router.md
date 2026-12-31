@@ -58,6 +58,138 @@ declare module 'next/root-params' {
 
 Проверено: `/admin` собирается как `○`, отвечает 200, и `getTranslations('site')` на ней переводит на `defaultLocale`. `/admin/foo` получает корневую английскую 404.
 
+#### Раздел на языке пользователя
+
+Личный кабинет на `/app` с таким фолбэком всегда английский, даже если человек пришёл с `/ru`. Возьми язык из cookie `NEXT_LOCALE`, а пока её нет — из `Accept-Language`. Одной cookie мало: proxy не ставит её, пока язык сайта совпадает с языком браузера.
+
+`Accept-Language` сопоставляет та же библиотека, что и в proxy: `npm install @formatjs/intl-localematcher` (next-intl уже принёс её с собой, но импорту нужна запись в твоём `package.json`). Поэтому кабинет откроется на языке сайта даже у казахского браузера, которому [сайт отдаёт `/ru`](./13-locale-persistence.md#где-cookie-влияет-на-язык-а-где-нет).
+
+```ts
+// example: src/shared/i18n/user-locale.ts
+import { match } from '@formatjs/intl-localematcher'
+import { type Locale, hasLocale } from 'next-intl'
+import { cookies, headers } from 'next/headers'
+
+import { routing } from './routing'
+
+/** The language of pages without [locale] in the URL: the choice, then the browser. */
+export async function getUserLocale(): Promise<Locale> {
+  const stored = (await cookies()).get('NEXT_LOCALE')?.value
+  if (hasLocale(routing.locales, stored)) return stored
+
+  // 'ru-RU,ru;q=0.9' → ['ru-RU', 'ru']
+  const accepted = (await headers()).get('accept-language') ?? ''
+  const languages = accepted.split(',').map((item) => item.split(';')[0].trim())
+  try {
+    const matched = match(languages, routing.locales, routing.defaultLocale)
+    if (hasLocale(routing.locales, matched)) return matched
+  } catch {
+    // '*' or an invalid tag. The proxy takes the default locale, too.
+  }
+  return routing.defaultLocale
+}
+```
+
+```ts
+// example: src/shared/i18n/request.ts, the new body of `if (!locale)`
+const param = await rootParams.locale()
+if (param === undefined) {
+  // No [locale] above the page: app/(app).
+  locale = await getUserLocale()
+} else {
+  if (!hasLocale(routing.locales, param)) notFound()
+  locale = param
+}
+```
+
+Cookie и заголовки читаются только там, где нет `[locale]`. Страницы сайта остаются статическими (`○`), а `/app` рендерится на каждый запрос (`ƒ`).
+
+У раздела свой корневой layout. Язык меняет Server Action, кнопки работают и без JavaScript:
+
+```tsx
+// example: src/app/(app)/app/layout.tsx
+import { hasLocale } from 'next-intl'
+import { getLocale, getTranslations } from 'next-intl/server'
+import { cookies } from 'next/headers'
+
+import { LOCALE_NATIVE_NAMES, TEXT_DIRECTION } from '@/shared/config/locales'
+import { ClientMessages } from '@/shared/i18n/ClientMessages'
+import { localizePath } from '@/shared/i18n/navigation'
+import { routing } from '@/shared/i18n/routing'
+
+import '@/shared/styles/globals.css'
+
+// The language comes with the request, so <html lang> can't be rendered ahead.
+export const instant = false
+
+export async function generateMetadata() {
+  const t = await getTranslations('site')
+  return { title: t('name'), robots: { index: false } }
+}
+
+async function changeLocale(formData: FormData) {
+  'use server'
+  const locale = formData.get('locale')
+  if (!hasLocale(routing.locales, locale)) return
+  // Save it in the profile of the user as well.
+  const store = await cookies()
+  store.set('NEXT_LOCALE', locale, { sameSite: 'lax' })
+}
+
+export default async function AppLayout({ children }: LayoutProps<'/app'>) {
+  const locale = await getLocale()
+  const t = await getTranslations()
+
+  return (
+    <html lang={locale} dir={TEXT_DIRECTION[locale]}>
+      <body>
+        <header>
+          {/* The site has another root layout: a plain <a>. */}
+          <a href={localizePath(locale, '/')}>{t('site.name')}</a>
+          <form action={changeLocale} aria-label={t('common.languageSwitcher')} translate="no">
+            {routing.locales.map((code) => (
+              <button key={code} name="locale" value={code} lang={code} aria-current={code === locale || undefined}>
+                {LOCALE_NATIVE_NAMES[code]}
+              </button>
+            ))}
+          </form>
+        </header>
+        <ClientMessages namespaces={['error']}>
+          <main>{children}</main>
+        </ClientMessages>
+      </body>
+    </html>
+  )
+}
+```
+
+Без `instant = false` сборка падает: «encountered uncached or runtime data during prerendering». Странице с параметром (`/app/projects/[id]`) поставь свой `instant = false`: сборка пройдёт и так, но `next dev` покажет ошибку про `params` вне `<Suspense>`. Шрифт, `Toaster`, `error.tsx` и провайдеры сайта сюда не попадают, подключи нужные и здесь.
+
+В matcher исключи `app` так же, как `admin` выше. Остальное отличается от страниц под `[locale]`:
+
+- **Ссылки.** Внутри раздела бери `next/link` и `next/navigation`: `Link` шаблона допишет префикс, а `/ru/app` — это 404. С сайта в раздел ведёт обычный `<a href="/app">`. Для обоих случаев нужно исключение из ESLint:
+
+  ```js
+  // example: eslint.config.mjs, after the block with `no-restricted-imports`
+  {
+    // No language in these URLs: next/link and the router of Next.js as they are.
+    files: ["src/app/(app)/**"],
+    rules: { "no-restricted-imports": ["error", { patterns: fsdPatterns }] },
+  },
+  ```
+
+  ```tsx
+  {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- another root layout */}
+  <a href="/app">{t('account')}</a>
+  ```
+
+- **Server Action** получает язык явно: `getTranslations({ locale: await getUserLocale(), namespace: 'account' })`. Без `locale` он отвечает 500, как и на сайте.
+- **`'use cache'`** не может читать cookie, и `getTranslations('account')` внутри него валит сборку. Передай локаль в функцию аргументом.
+- **Вход.** `redirect()` на логин со страницы раздела отвечает 200: дальше уводит JavaScript, а без него страница останется пустой. Нужен честный 307 — не исключай раздел из matcher, а ответь на `/app` в proxy сам, до `handleI18nRouting`: `NextResponse.next()` или redirect на `/login?returnTo=/app`.
+- **Возврат после входа.** [Проверь `returnTo`](./13-locale-persistence.md#вернуть-на-страницу-с-которой-увели) и вызови `redirect` из `next/navigation`: тот, что из `@/shared/i18n/navigation`, отправит на `/uk/app`. Логин лежит под `[locale]`, и исключение из ESLint туда не достаёт: поставь над импортом `// eslint-disable-next-line no-restricted-imports`.
+
+Проверено в Chromium, Firefox и WebKit, с JavaScript и без: русский браузер попадает с `/ru` в русский кабинет, выбранный язык держится после перезагрузки, и сайт открывается на нём же. Без cookie язык раздела совпал с языком сайта на 18 разных `Accept-Language`.
+
 ## `[locale]/layout.tsx`: что в нём важно
 
 Целиком файл не дублирую, он короткий: [src/app/[locale]/layout.tsx](../src/app/[locale]/layout.tsx). Ключевые решения:
@@ -271,6 +403,9 @@ Next.js ждёт готовый статический результат, и 40
 - **`partialPrefetching`** заранее загружает только общую часть маршрута. Ссылки на посты несут `prefetch`, чтобы статическая статья загрузилась целиком ([06-navigation.md](./06-navigation.md#prefetch-что-загружается-заранее)).
 - **`experimental.optimisticRouting: false`** в `next.config.ts` нужен из-за `localePrefix: 'as-needed'`. Без него после `/ru` роутер принимает `/about` за `[locale]=about`, и после переключения на английский префетчи отвечают 404 ([06-navigation.md](./06-navigation.md#зачем-optimisticrouting-false)). Это обход открытых багов Next.js, перепроверяй его при обновлениях.
 - **Прошлая страница остаётся в DOM.** Next.js не размонтирует её, а прячет через React `<Activity>`. После смены языка на `/about` в документе два `<h1>`: видимый «About» и скрытый «О шаблоне». Черновик в форме переживает переход на другую страницу и обратно, но не смену языка: у другой локали своя копия страницы. В тестах ищи элементы через `getByRole` — скрытые он пропускает, а `locator('h1')` найдёт оба.
+- **Состояние в провайдере из layout у каждого языка своё.** Человек положил в корзину два товара, переключился на русский, и корзина пуста. Вернулся на английский — там снова два, даже если на русском он добавил третий. У каждой локали своя копия корневого layout, а с ней и `useState`, и store, который провайдер создаёт внутри себя (так подключать Zustand [советует его документация](https://zustand.docs.pmnd.rs/learn/guides/nextjs.html)).
+
+  Что должно пережить смену языка, держи вне React: в store на уровне модуля (`create` из Zustand или свой через `useSyncExternalStore`). Должно пережить и перезагрузку — в `localStorage`, cookie или базе. Храни id и количество, а не переведённые названия. Меняй такой store только в браузере, в обработчиках и эффектах: на сервере модуль один на все запросы, и записанное для одного посетителя прочтёт следующий, например через `getState()`. Проверено в Chromium, Firefox и WebKit с Zustand 5.1.
 
 ### Если проект не может включить Cache Components
 

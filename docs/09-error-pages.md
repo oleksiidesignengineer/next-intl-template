@@ -235,6 +235,60 @@ useEffect(() => {
 - В production ошибка Server Component приходит в клиентскую границу без исходного `message`, только с `digest`. Полную серверную ошибку лови на сервере, через `onRequestError` в [`instrumentation.ts`](https://nextjs.org/docs/app/api-reference/file-conventions/instrumentation#onrequesterror-optional). Ошибок из `proxy.ts` он не видит (Next.js 16.5.3), хотя документация их обещает: они есть только в логе сервера.
 - Ошибки переводов (`MISSING_MESSAGE` и другие) логирует `onError` в `request.ts`, но только на сервере. На клиенте `MISSING_MESSAGE` пишет в консоль обработчик next-intl по умолчанию. См. раздел про `onError` в [01-setup.md](./01-setup.md#ошибки-onerror-и-getmessagefallback).
 
+### Язык в аналитике и отчётах об ошибках
+
+Без настройки `/about`, `/ru/o-nas` и `/uk/pro-nas` в отчёте — три разные страницы. А о 404, которая есть только на одном языке, никто не узнает: `notFound()` — не ошибка, и трекер её не видит. Отправляй язык отдельным полем, а страницу — каноническим путём. `track` и `report` ниже — вызовы твоей аналитики и трекера.
+
+```tsx
+// example: src/app/[locale]/_components/PageView.tsx
+// in [locale]/layout.tsx: <Suspense><PageView /></Suspense>
+'use client'
+
+export function PageView() {
+  const locale = useLocale()
+  const page = usePathname() // from @/shared/i18n/navigation: '/about' on /ru/o-nas
+  useEffect(() => {
+    track('page_view', { locale, page })
+  }, [locale, page])
+  return null
+}
+```
+
+```tsx
+// example: src/app/[locale]/_components/NotFoundReport.tsx
+// in [locale]/not-found.tsx: <NotFoundReport />
+'use client'
+
+export function NotFoundReport() {
+  const locale = useLocale()
+  useEffect(() => {
+    track('not_found', { locale, url: location.href, referrer: document.referrer })
+  }, [locale])
+  return null
+}
+```
+
+```ts
+// example: src/instrumentation.ts
+import type { Instrumentation } from 'next'
+import { hasLocale } from 'next-intl'
+
+import { routing } from '@/shared/i18n/routing'
+
+export const onRequestError: Instrumentation.onRequestError = (error, request, context) => {
+  // request.path keeps the query: '/ru?utm=1'
+  const segment = request.path.split(/[/?]/)[1]
+  const locale = hasLocale(routing.locales, segment) ? segment : routing.defaultLocale
+  report(error, { locale, route: context.routePath }) // '/[locale]/about' for every language
+}
+```
+
+- В `next dev` событие часто приходит дважды, это Strict Mode. В production оно одно, если скрипт аналитики не считает просмотры ещё и сам: автоматический подсчёт выключи.
+- Страница 404 отправляет и `page_view`, с адресом, которого нет.
+- У поста slug на каждом языке может быть свой, и в отчёте он останется разными страницами (кириллица придёт в виде `%D0%BF…`). Нужен один ключ — отправь со страницы поста его id из CMS.
+- Одна ошибка может прийти в `onRequestError` дважды за запрос: так было на страницах, которые читают `searchParams`. Группируй по `digest`.
+- В `error.tsx` язык даёт `useLocale()`.
+
 ## Опции, которых в шаблоне нет
 
 ### `forbidden()` и `unauthorized()` — локализованные 403 и 401

@@ -33,7 +33,7 @@ Proxy выбирает локаль в таком порядке: префикс
 
 Не подходит такое распределение — выключи `localeDetection` или выбирай локаль сам до вызова middleware.
 
-Отсюда главное: **язык меняется переходом на URL другой локали, а не записью cookie.** Страницы `/ru/*` пререндерены на русском, и на первом же document-запросе proxy вернёт cookie к значению из префикса. Схема «записать cookie и вызвать `router.refresh()`» на префиксных URL не работает. Она осмысленна только при `localePrefix: 'never'` ([08-pathnames.md](./08-pathnames.md)).
+Отсюда главное: **язык меняется переходом на URL другой локали, а не записью cookie.** Страницы `/ru/*` пререндерены на русском, и на первом же document-запросе proxy вернёт cookie к значению из префикса. Схема «записать cookie и вызвать `router.refresh()`» на префиксных URL не работает. Она осмысленна только при `localePrefix: 'never'` ([08-pathnames.md](./08-pathnames.md)) и в [разделе без языка в URL](./02-app-router.md#раздел-на-языке-пользователя).
 
 ## Почему cookie сессионная
 
@@ -130,6 +130,65 @@ export async function signIn(formData: FormData) {
 - **Локаль в action передаётся явно**, root params в Server Actions недоступны ([12-server-actions.md](./12-server-actions.md)). `preferredLocale` из БД всё равно валидируй через `hasLocale`.
 - **`redirect` вызывай вне `try/catch`**: он бросает исключение.
 - **Смена языка в настройках профиля** делается тем же приёмом: сохранить в БД, поставить cookie, сделать `redirect` на ту же страницу в новой локали.
+
+### Вернуть на страницу, с которой увели
+
+Auth-проверка в proxy отправила человека с `/ru/akkaunt?tab=1` на `/ru/login?returnTo=%2Faccount%3Ftab%3D1` ([рецепт](./01-setup.md#returnto-и-библиотека-входа)). Страница логина кладёт адрес в форму:
+
+```tsx
+// example: src/app/[locale]/login/page.tsx
+import { signIn } from './actions'
+
+// The form needs the query. Rendered without <Suspense>, it also works
+// without JavaScript.
+export const instant = false
+
+export default async function LoginPage({ searchParams }: PageProps<'/[locale]/login'>) {
+  const { returnTo } = await searchParams
+  return (
+    <form action={signIn}>
+      <input type="hidden" name="returnTo" value={typeof returnTo === 'string' ? returnTo : ''} />
+      {/* your fields and the submit button */}
+    </form>
+  )
+}
+```
+
+В `signIn` меняется последняя строка:
+
+```ts
+redirect({ href: internalHref(safeReturnTo(formData.get('returnTo'))), locale })
+```
+
+Проверка обязательна. Ссылку `/login?returnTo=//evil.example` может прислать кто угодно: человек войдёт на твоём сайте и окажется на чужом.
+
+```ts
+// example: src/shared/lib/return-to.ts
+const BASE = 'http://localhost'
+
+/** The page to open after login; '/' if `value` leads to another site. */
+export function safeReturnTo(value: unknown): string {
+  if (typeof value !== 'string' || !value.startsWith('/')) return '/'
+  // The parser of the browser: '\' is '/', a tab and a newline disappear, '..' is
+  // resolved. That is why the result is checked, and not the string itself.
+  const url = URL.parse(value, BASE)
+  if (!url || url.origin !== BASE || url.pathname.startsWith('//')) return '/'
+  return url.pathname + url.search
+}
+```
+
+Проверки попроще пропускают чужой адрес:
+
+| Проверка | Что проходит |
+|---|---|
+| `startsWith('/')` | `//evil.example` |
+| ещё и `!startsWith('//')` | `/\evil.example` |
+| регулярка `/^\/(?![\/\\])/` | `/\t/evil.example`, где `\t` — символ табуляции: браузер его выбрасывает |
+| `new URL(value, BASE).origin === BASE` | `/x/..//evil.example`: его `pathname` — уже `//evil.example` |
+
+**Проверяй на языке по умолчанию.** У `uk` впереди встаёт `/uk`, и даже с первой проверкой из таблицы переход остаётся на сайте. У `en` префикса нет, и дыра видна только там.
+
+`safeReturnTo` проверена на этих адресах, `https://evil.example`, `javascript:`, `%2F%2Fevil.example`, `/%2F%2Fevil.example`, `/ru//evil.example` и ещё двух десятках похожих: Chromium, Firefox и WebKit, с JavaScript и без, все остались на сайте. А `/ru/akkaunt?tab=1` после входа с украинским профилем открывается как `/uk/обліковий-запис?tab=1`.
 
 ## Отдельный эндпоинт для языка не нужен
 

@@ -2,6 +2,30 @@
 
 Эталон локализации для Next.js 16 (App Router) на [next-intl](https://next-intl.dev/). Отсюда можно брать паттерны в любой Next.js-проект. Настройки — те, что по умолчанию ставит `create-next-app`: Cache Components, Partial Prefetching, ESLint 10, Tailwind через Turbopack. Каждое решение обосновано в [docs/](docs/00-overview.md), а поведение закреплено e2e-тестами против production-сборки.
 
+## Запуск
+
+Нужен Node.js ≥ 24 ([подробнее](#требования)).
+
+```bash
+npm install
+npm run dev
+```
+
+Открой [http://localhost:3000](http://localhost:3000). Страница будет на языке твоего браузера, если это `en`, `ru` или `uk`, иначе на английском.
+
+На свежем клоне часть типов ещё не сгенерирована: `en.d.json.ts` со строгими типами сообщений, глобальные `LayoutProps`/`PageProps` и типы `next/root-params`. Они появляются после первого `npm run dev`, `npm run build` или `npm run typecheck`. До этого IDE может подсвечивать, например, `Cannot find name 'LayoutProps'`.
+
+Production локально: `npm run build && npm run start`.
+
+## Куда дальше
+
+| Что тебе нужно | Куда идти |
+|---|---|
+| Посмотреть, что умеет шаблон | Открой `/blog`, `/contact`, `/demo/plurals`, `/demo/formats`, `/demo/errors` и переключи язык в шапке. Почему всё устроено так — в [обзоре](docs/00-overview.md) |
+| Начать свой продукт | [Свой продукт из шаблона](docs/PORTABILITY.md#свой-продукт-из-шаблона): что удалить, что вписать, какие тесты поправить |
+| Добавить локализацию в готовый проект | [Перенос шаблона в существующий проект](docs/PORTABILITY.md) |
+| Добавить страницу или язык | Шаги в AGENTS.md: [страница](AGENTS.md#добавление-страницы), [язык](AGENTS.md#добавление-новой-локали) |
+
 ## Что внутри
 
 - **Три локали**: `en` (по умолчанию, без префикса), `ru`, `uk`. Режим `localePrefix: 'as-needed'`. На путях без префикса (`/`, `/about`) язык определяется по cookie `NEXT_LOCALE`, затем по `Accept-Language`.
@@ -51,24 +75,6 @@
 - **Node.js ≥ 24** (`engines` в [package.json](package.json)), npm.
 - CI работает на Node 26 (Active LTS): от мажорной версии зависят данные ICU, то есть вид дат, чисел и валют. Собирай и тестируй на той же версии, что в продакшне.
 - Vercel на открытый диапазон `>=24` выводит при деплое предупреждение: проект автоматически перейдёт на следующую мажорную версию Node. Сборку оно не останавливает. Если оно мешает, сузь диапазон под свою политику обновлений.
-
-## Запуск
-
-```bash
-npm install
-npm run dev
-```
-
-Открой [http://localhost:3000](http://localhost:3000).
-
-На свежем клоне часть типов ещё не сгенерирована: `en.d.json.ts` со строгими типами сообщений, глобальные `LayoutProps`/`PageProps` и типы `next/root-params`. Они появляются после первого `npm run dev`, `npm run build` или `npm run typecheck`. До этого IDE может подсвечивать, например, `Cannot find name 'LayoutProps'`.
-
-Production локально:
-
-```bash
-npm run build
-npm run start
-```
 
 ## Скрипты
 
@@ -156,6 +162,6 @@ SITE_URL=https://example.com
 | [14 — Тестирование](docs/14-testing.md) | `check:translations`, unit-тесты и тесты компонентов, e2e на Playwright, CI |
 | [15 — Чек-лист для продакшна](docs/15-production-checklist.md) | Что проверить при внедрении в свой проект |
 | [FSD Guide](docs/FSD_GUIDE.md) | Feature-Sliced Design в Next.js (общий гайд) |
-| [Portability](docs/PORTABILITY.md) | Как перенести шаблон в существующий проект |
+| [Portability](docs/PORTABILITY.md) | Свой продукт из шаблона и перенос шаблона в существующий проект |
 
 Правила для AI-агентов лежат в [AGENTS.md](AGENTS.md) (`CLAUDE.md` подключает его через `@AGENTS.md`). Блоки между маркерами `nextjs-agent-rules` и `nextjs-agent-upgrade` поддерживает сам `next dev`: при запуске он дописывает недостающий и обновляет устаревший. Руками их не правь. Первый отключает `agentRules: false`, второй — `experimental: { agentUpgrade: false }` в `next.config.ts`: тогда `next dev` удалит блок.
