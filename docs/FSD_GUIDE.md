@@ -12,7 +12,7 @@ Next.js project and adapt the slice inventory to your domain.
 ```
 src/
   app/[locale]/            # root layout + routes; one page's client islands in <route>/_components/
-  widgets/site-header/     # server widget: navigation + LangSwitcher, rendered by [locale]/layout.tsx
+  widgets/site-header/     # server widget: navigation (ui/NavLink is client) + LangSwitcher, rendered by [locale]/layout.tsx
   features/contact/        # ui/ContactForm (client), model/schema.ts (zod),
                            # api/: actions.ts (Server Action), confirmation-email.ts
   features/locale-switch/  # ui/LangSwitcher (client island)
@@ -364,9 +364,9 @@ Rule of thumb: if a layout needs a hook, the hook belongs in a widget
 the layout renders, not in the layout itself.
 
 With Cache Components, wrap a leaf that reads the URL (`usePathname`,
-`useParams`) in `<Suspense>`: otherwise a dynamic route without
-`generateStaticParams` under this layout fails to build. On prerendered
-pages the leaf is in the HTML either way.
+`useParams`, `useSelectedLayoutSegment`) in `<Suspense>`: otherwise a
+dynamic route without `generateStaticParams` under this layout fails to
+build. On prerendered pages the leaf is in the HTML either way.
 
 ### Suggested route shape
 

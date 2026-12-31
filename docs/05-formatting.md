@@ -104,7 +104,7 @@ export const formats = {
 Что это даёт:
 
 - **Одно место.** Формат валюты или даты меняется в одном файле и применяется в `format.*` и в сообщениях.
-- **Проверка имён.** `format.number(x, 'currancy')` не компилируется (TS2769), в ошибке перечислены допустимые `"currency" | "percent"`. Без augment `Formats` имена типизированы как `string`, и опечатка всплывёт только в рантайме: `MISSING_FORMAT` в `onError`, а вместо результата получишь `String(value)`.
+- **Проверка имён.** `format.number(x, 'currancy')` не компилируется (TS2769), в ошибке перечислены допустимые `"currency" | "percent"`. Без augment `Formats` имена типизированы как `string`, и опечатка всплывёт только в рантайме: `MISSING_FORMAT` в `onError`, а вместо результата получишь `String(value)`. Имена внутри сообщений (`{price, number, currency}`) типы не видят, их сверяет `npm run check:translations`.
 - **Проверка опций.** `satisfies Formats` ловит опечатки внутри шаблонов: `stlye: 'currency'` даёт TS2561. При этом литеральные имена форматов сохраняются, так что `as const` не нужен. Если написать просто `as const`, опечатки в опциях проходят молча.
 
 Файл отдельный, потому что `request.ts` работает только внутри Next.js: он импортирует `next/root-params`. В письмо, cron и воркер те же `formats` и `TIME_ZONE` передаются явно ([03-translations.md](./03-translations.md#переводы-вне-nextjs)).

@@ -71,7 +71,7 @@ localeCookie: { maxAge: 60 * 60 * 24 * 365 },
 - `useRouter().push/replace/prefetch` с опцией `locale`, отличной от текущей, — перед навигацией;
 - `<Link locale>` с другой локалью — по клику.
 
-`path` равен `basePath` или `/`. На клиенте `basePath` next-intl берёт из env, который задаёт `createNextIntlPlugin`, поэтому плагин в [next.config.ts](../next.config.ts) нужен и для этого. LangSwitcher работает через этот механизм, а e2e проверяет, что после переключения cookie равна `ru` ([tests/e2e/i18n.spec.ts](../tests/e2e/i18n.spec.ts)).
+`path` равен `basePath` или `/`. На клиенте `basePath` next-intl берёт из env, который задаёт `createNextIntlPlugin`, поэтому плагин в [next.config.ts](../next.config.ts) нужен и для этого. LangSwitcher работает через этот механизм, а e2e проверяет, что после переключения cookie равна `ru` ([tests/e2e/i18n.spec.ts](../tests/e2e/i18n.spec.ts)). Без JS и до гидрации ссылка в его меню — обычная загрузка страницы, и cookie ставит proxy.
 
 **3. Не ставят cookie:**
 - `next/link` и `useRouter` из `next/navigation`;
@@ -93,7 +93,7 @@ Cookie остаётся со старым языком, и следующий з
 import { hasLocale } from 'next-intl'
 import { cookies } from 'next/headers'
 
-import { redirect } from '@/shared/i18n/navigation'
+import { internalHref, redirect } from '@/shared/i18n/navigation'
 import { routing } from '@/shared/i18n/routing'
 
 export async function signIn(formData: FormData) {
@@ -107,8 +107,8 @@ export async function signIn(formData: FormData) {
   const store = await cookies()
   store.set('NEXT_LOCALE', locale, { sameSite: 'lax' })
 
-  // '/' is not in `pathnames`, so the typed href needs a cast (docs/08)
-  redirect({ href: '/' as never, locale })
+  // '/' is not in `pathnames`, so redirect() alone doesn't accept it (docs/08)
+  redirect({ href: internalHref('/'), locale })
 }
 ```
 
@@ -226,6 +226,8 @@ export function useSwitchLocale() {
 }
 ```
 
+В `LangSwitcher` вызов `switchLocale(locale)` заменяет всё, что идёт в `onClick` после `takeFocus = locale`. `pathname` и `params` ему по-прежнему нужны для `href` ссылок.
+
 **3. Баннер.** Язык браузера читается только на клиенте, поэтому сервер и гидрация рендерят пустоту, а HTML остаётся одинаковым для всех:
 
 ```tsx
@@ -293,7 +295,7 @@ const suggestions = await Promise.all(
 
 Что получилось в Chromium, Firefox и WebKit с русским браузером: `/about` отвечает 200 без `Set-Cookie`, баннер появляется на русском, кнопка ведёт на `/ru/o-nas`. После ручного возврата на английский и перезагрузки баннера нет, после отказа — тоже.
 
-Восемь e2e-тестов шаблона завязаны на автоопределение и cookie, их придётся поменять:
+Часть e2e-тестов шаблона завязана на автоопределение и cookie, их придётся поменять:
 - `blog.spec.ts` — `an English link opens the Russian version, not a 404`;
 - `forms-errors.spec.ts` — «global-error replaces a broken layout and `retry` restores the page»: ошибку в нём вызывает запись cookie;
 - `i18n.spec.ts` — `keeps the localized pathname, multi-valued query and sets the cookie`;

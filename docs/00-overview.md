@@ -64,7 +64,7 @@ export default getRequestConfig(async ({ locale }) => {
 `next/root-params` видит только сегменты до root layout включительно. Если оставить pass-through `src/app/layout.tsx`, `[locale]` перестаёт быть root param, и `next typegen` генерирует для `next/root-params` пустую декларацию с комментарием «No root params detected». Поэтому `<html lang dir>` и `<body>` рендерятся в [src/app/[locale]/layout.tsx](../src/app/[locale]/layout.tsx).
 
 Следствия:
-- Над корневой 404 и `global-error.tsx` нет layout, поэтому оба файла рендерят свои `<html lang="en">`/`<body>`. Подробнее в разделе 8.
+- Над корневой 404 и `global-error.tsx` нет layout, поэтому оба файла рендерят свои `<html>`/`<body>`. Подробнее в разделе 8.
 - `generateStaticParams` в `[locale]/layout.tsx` обязателен: он перечисляет локали для пререндеринга, и без него сборка с Cache Components падает.
 
 Подробнее: [02-app-router.md](./02-app-router.md).
@@ -126,7 +126,7 @@ export default getRequestConfig(async ({ locale }) => {
 Настройки собраны в [src/shared/i18n/routing.ts](../src/shared/i18n/routing.ts).
 
 - `localePrefix: 'as-needed'`. Английский живёт без префикса, остальные языки — с префиксом. Путь без префикса подчиняется определению языка: посетителя с cookie или `Accept-Language` для `ru` proxy уведёт на `/ru/…`. Префетчи и клики клиентского роутера остаются на языке своего URL ([13-locale-persistence.md](./13-locale-persistence.md#где-cookie-влияет-на-язык-а-где-нет)).
-- `pathnames` содержит только маршруты, URL которых **различается** по локалям (сейчас это `/about`). Чтобы не перечислять там все остальные ради типов, [`@/shared/ui/Link`](../src/shared/ui/Link.tsx) принимает `href: string`. Строку с query или hash обёртка разбирает в объект, иначе `/about?x=1` потерял бы маппинг. Разбираются только абсолютные внутренние пути: якоря, внешние ссылки и `mailto:`/`tel:` обёртка не трогает. Для серверного кода есть `localizePath(locale, href)` в [navigation.ts](../src/shared/i18n/navigation.ts).
+- `pathnames` содержит только маршруты, URL которых **различается** по локалям (сейчас это `/about`). Чтобы не перечислять там все остальные ради типов, [`@/shared/ui/Link`](../src/shared/ui/Link.tsx) принимает `href: string`. Строку с query или hash обёртка разбирает в объект, иначе `/about?x=1` потерял бы маппинг. Разбираются только абсолютные внутренние пути: якоря, внешние ссылки и `mailto:`/`tel:` обёртка не трогает. Для `redirect` и `useRouter` то же делает `internalHref(path)`, а готовый путь строкой для серверного кода даёт `localizePath(locale, href)`: оба в [navigation.ts](../src/shared/i18n/navigation.ts).
 - `localeCookie` не задан, поэтому `NEXT_LOCALE` — сессионная cookie (дефолт next-intl 4). Proxy ставит её и посетителю, который язык не выбирал, например пришедшему по ссылке на `/ru/…` из англоязычного браузера. Поэтому годовая cookie упирается в вопрос согласия по GDPR/ePrivacy и включается явно: `localeCookie: { maxAge }`. Когда именно cookie ставят proxy и клиентская навигация, разобрано в [13-locale-persistence.md](./13-locale-persistence.md#кто-и-когда-ставит-cookie).
 - `alternateLinks: false`. hreflang отдают metadata и sitemap от `SITE_URL`, а `Link`-заголовок proxy строился бы от хоста запроса, который за reverse proxy или на preview другой.
 - Отдельного Route Handler для смены языка нет: при префиксной маршрутизации язык задаёт URL. Язык из профиля после логина можно выставить в Server Action через `(await cookies()).set('NEXT_LOCALE', …)` и `redirect({ href, locale })`: рецепт в [13-locale-persistence.md](./13-locale-persistence.md#после-логина-язык-из-профиля), в самом шаблоне логина нет.
@@ -149,7 +149,7 @@ export default getRequestConfig(async ({ locale }) => {
 |---|---|
 | [`[locale]/not-found.tsx`](../src/app/[locale]/not-found.tsx) | `notFound()` внутри локали: из страницы поста для неизвестного slug или из [`[locale]/[...rest]/page.tsx`](../src/app/[locale]/[...rest]/page.tsx) для любого неизвестного пути. Это Server Component с `useTranslations`: в не-async Server Components хук работает, и namespace `notFound` на клиент не уходит |
 | [`src/app/not-found.tsx`](../src/app/not-found.tsx) | `notFound()` из `request.ts` для невалидной локали. Сюда попадают только пути, которые proxy пропускает (`/unknown.txt`, `/api/foo`). Свои `<html lang="en">`/`<body>` |
-| [`[locale]/error.tsx`](../src/app/[locale]/error.tsx) / [`global-error.tsx`](../src/app/global-error.tsx) | Ошибки рендера. Проп `retry` стабилен с Next.js 16.3. Типы — `Pick<ErrorInfo, 'error' \| 'retry'>` из `next/error` |
+| [`[locale]/error.tsx`](../src/app/[locale]/error.tsx) / [`global-error.tsx`](../src/app/global-error.tsx) | Ошибки рендера: страниц и самого root layout. Над `global-error.tsx` провайдера нет, поэтому тексты на всех языках лежат в нём самом, а язык он берёт из URL. Проп `retry` стабилен с Next.js 16.3. Типы — `Pick<ErrorInfo, 'error' \| 'retry'>` из `next/error` |
 
 404 приходит с кодом 404 и `noindex`, но в HTML только пустая оболочка `<html id="__next_error__">`: саму страницу браузер строит из RSC payload. Это поведение Next.js, а не шаблона.
 
@@ -159,7 +159,7 @@ export default getRequestConfig(async ({ locale }) => {
 
 ### 9. Словари и форматы отдельно от `request.ts`
 
-`loadMessages` в [load-messages.ts](../src/shared/i18n/load-messages.ts) кладёт `en.json` подложкой под активную локаль. Слияние глубокое, поэтому ключ, которого нет в `ru.json`, покажется по-английски, а не путём `namespace.key`. Сам next-intl между локалями не подставляет. Загрузчик вынесен из `request.ts`, потому что тот работает только внутри Next.js, а словарь нужен и письмам, и cron, и unit-тестам. По той же причине `formats` и `TIME_ZONE` лежат в [formats.ts](../src/shared/i18n/formats.ts).
+`loadMessages` в [load-messages.ts](../src/shared/i18n/load-messages.ts) кладёт `en.json` подложкой под активную локаль. Слияние глубокое, поэтому ключ, которого нет в `ru.json` или у которого там пустая строка, покажется по-английски, а не путём `namespace.key`. Сам next-intl между локалями не подставляет. Загрузчик вынесен из `request.ts`, потому что тот работает только внутри Next.js, а словарь нужен и письмам, и cron, и unit-тестам. По той же причине `formats` и `TIME_ZONE` лежат в [formats.ts](../src/shared/i18n/formats.ts).
 
 Подробнее: [03-translations.md](./03-translations.md#fallback-на-defaultlocale).
 
@@ -169,7 +169,7 @@ export default getRequestConfig(async ({ locale }) => {
 
 - в `request.ts` нет `now`: чтение текущего времени при пререндере валит сборку. Относительное время считается от явной даты или в клиентском островке под `<Suspense>` ([05-formatting.md](./05-formatting.md#относительное-время-и-now));
 - `dynamicParams = false` не поддерживается, неизвестные локали и slug отсекает `notFound()`;
-- `LangSwitcher` читает URL, поэтому стоит под `<Suspense>`;
+- `LangSwitcher` и `NavLink` читают URL, поэтому стоят под `<Suspense>`;
 - `experimental.optimisticRouting: false` защищает от бага роутера с `localePrefix: 'as-needed'`: без флага после смены языка префетчи отвечают 404 ([06-navigation.md](./06-navigation.md#зачем-optimisticrouting-false)).
 
 Полный список и что делать проекту без Cache Components: [02-app-router.md](./02-app-router.md#cache-components).
@@ -199,7 +199,7 @@ export default getRequestConfig(async ({ locale }) => {
 | [`src/shared/i18n/request.ts`](../src/shared/i18n/request.ts) | `getRequestConfig`: локаль из root params, словарь, `onError`, `getMessageFallback` |
 | [`src/shared/i18n/formats.ts`](../src/shared/i18n/formats.ts) | `formats` и `TIME_ZONE`: общие для страниц и писем |
 | [`src/shared/i18n/load-messages.ts`](../src/shared/i18n/load-messages.ts) | `loadMessages`: словарь локали с фолбэком на `en` по отдельным ключам. Работает и вне Next.js |
-| [`src/shared/i18n/navigation.ts`](../src/shared/i18n/navigation.ts) | `Link`, `redirect`, `permanentRedirect`, `useRouter`, `usePathname`, `getPathname` из `createNavigation` и `localizePath` |
+| [`src/shared/i18n/navigation.ts`](../src/shared/i18n/navigation.ts) | `Link`, `redirect`, `permanentRedirect`, `useRouter`, `usePathname`, `getPathname` из `createNavigation`, `internalHref` и `localizePath` |
 | [`src/shared/i18n/ClientMessages.tsx`](../src/shared/i18n/ClientMessages.tsx) | `<ClientMessages>` и `pickNamespaces`: какие namespace уходят на клиент |
 | [`src/shared/i18n/messages/`](../src/shared/i18n/messages/en.json) | `en.json` (источник истины), `ru.json`, `uk.json`. `en.d.json.ts` генерируется |
 | [`src/shared/ui/Link.tsx`](../src/shared/ui/Link.tsx) | `Link` с `href: string` и разбором query/hash |
@@ -212,10 +212,10 @@ export default getRequestConfig(async ({ locale }) => {
 
 | Путь | Роль |
 |---|---|
-| [`src/entities/post/`](../src/entities/post/index.ts) | Посты блога: свой slug у каждого языка, перевод не на все языки (`getPosts`, `findPost`, `getAllSlugs`, `getPostHrefs`) |
+| [`src/entities/post/`](../src/entities/post/index.ts) | Посты блога: свой slug у каждого языка, перевод не на все языки (`getPosts`, `findPost`, `getSlugs`, `getPostHrefs`) |
 | [`src/features/contact/`](../src/features/contact/index.ts) | Server Action `submitContact`, zod-схема с переведёнными ошибками, письмо на языке получателя, `ContactForm` |
-| [`src/features/locale-switch/`](../src/features/locale-switch/index.ts) | `LangSwitcher` (Client Component, тексты приходят пропами) |
-| [`src/widgets/site-header/`](../src/widgets/site-header/index.ts) | `SiteHeader` (Server Component): навигация и переключатель |
+| [`src/features/locale-switch/`](../src/features/locale-switch/index.ts) | `LangSwitcher`: кнопка и меню ссылок на языки (Client Component, тексты приходят пропами) |
+| [`src/widgets/site-header/`](../src/widgets/site-header/index.ts) | `SiteHeader` (Server Component): навигация и переключатель. `NavLink` отмечает открытую страницу (`aria-current`) |
 
 ### Маршруты (`src/app/`)
 
@@ -229,7 +229,7 @@ export default getRequestConfig(async ({ locale }) => {
 | [`[locale]/[...rest]/page.tsx`](../src/app/[locale]/[...rest]/page.tsx) | Превращает неизвестный путь внутри локали в `notFound()` |
 | [`[locale]/not-found.tsx`](../src/app/[locale]/not-found.tsx), [`[locale]/error.tsx`](../src/app/[locale]/error.tsx) | Локализованные 404 и error boundary |
 | [`not-found.tsx`](../src/app/not-found.tsx) | Корневая 404 для запросов без локали, свои `<html>`/`<body>` |
-| [`global-error.tsx`](../src/app/global-error.tsx) | Ошибка самого root layout, свои `<html>`/`<body>` |
+| [`global-error.tsx`](../src/app/global-error.tsx) | Ошибка самого root layout, свои `<html>`/`<body>` и тексты на всех языках |
 | [`sitemap.ts`](../src/app/sitemap.ts), [`robots.ts`](../src/app/robots.ts) | sitemap с hreflang, robots от `SITE_URL` |
 
 ### Конфигурация и проверки
@@ -237,7 +237,7 @@ export default getRequestConfig(async ({ locale }) => {
 | Путь | Роль |
 |---|---|
 | [`next.config.ts`](../next.config.ts) | Плагин next-intl (`requestConfig`, `createMessagesDeclaration`), Cache Components, Tailwind для Turbopack, `optimisticRouting: false`, базовые security-заголовки |
-| [`scripts/check-translations.ts`](../scripts/check-translations.ts) | Ключи и типы значений, ICU-синтаксис, аргументы и их вид (текст/число/дата), склонение по числу, ключи `select`, теги, пустые строки, plural-категории CLDR, повторы ключей в JSON |
+| [`scripts/check-translations.ts`](../scripts/check-translations.ts) | Ключи и типы значений, ICU-синтаксис, имена форматов, аргументы и их вид (текст/число/дата), склонение по числу, ключи `select`, теги, пустые строки, plural-категории CLDR, повторы ключей и точки в них |
 | [`tests/unit/`](../tests/unit/proxy-matcher.test.ts) | `node:test` без сборки: matcher proxy, `splitHref` и `localizePath`, fallback переводов, письмо, схема и рендер формы, сам `check:translations` |
 | [`tests/e2e/`](../tests/e2e/fixtures.ts), [`playwright.config.ts`](../playwright.config.ts) | E2e против production-сборки в Chromium, Firefox и WebKit, тест падает на любой console error |
 | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | CI: translations → lint → typecheck → build → `npm test` (unit, затем e2e) |

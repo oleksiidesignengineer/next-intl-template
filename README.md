@@ -13,15 +13,15 @@
 - **Минимум сообщений на клиенте**: layout отдаёт в браузер только namespace `error`. Клиентские островки получают свои namespace через [`<ClientMessages>`](src/shared/i18n/ClientMessages.tsx), а пару строк проще передать пропом.
 - **ICU**: plural с полным набором CLDR-категорий для `ru`/`uk`, select, selectordinal, rich text, number-скелетоны. Демо — `/demo/plurals`.
 - **Форматирование**: глобальные `formats`, диапазоны дат, relative time, «живое» время на клиенте без рассинхрона при гидратации. Демо — `/demo/formats`.
-- **Фолбэк переводов**: если ключа нет в `ru`/`uk`, подставляется английский текст. Fallback работает по отдельным ключам, а не по namespace целиком. Здесь же настроены `onError` и `getMessageFallback`.
+- **Фолбэк переводов**: если ключа нет в `ru`/`uk` или перевод пустой, подставляется английский текст. Fallback работает по отдельным ключам, а не по namespace целиком. Здесь же настроены `onError` и `getMessageFallback`.
 - **Переводы вне Next.js**: [письмо](src/features/contact/api/confirmation-email.ts) на языке получателя собирается через `createTranslator`. Тот же код подходит для cron и очередей.
 - **SEO**: canonical, hreflang и `x-default` строятся из одного источника. Есть `sitemap.xml` с alternates, OpenGraph/Twitter на каждой странице и OG-картинка для каждой локали (с кириллицей). `robots.txt` и JSON-LD тоже на месте, а demo-страницы помечены `noindex`.
 - **RSS для каждой локали** — образец локализованного Route Handler: [`blog/rss.xml/route.ts`](src/app/[locale]/blog/rss.xml/route.ts).
-- **Ошибки**: локализованная 404 со своим заголовком вкладки (включая `/ru/любой-несуществующий-путь`), честный код 404 на неизвестный slug, английская 404 для запросов без локали, `error.tsx` с `retry` и `global-error.tsx`. Демо — `/demo/errors`.
+- **Ошибки**: локализованная 404 со своим заголовком вкладки (включая `/ru/любой-несуществующий-путь`), честный код 404 на неизвестный slug, английская 404 для запросов без локали, `error.tsx` с `retry` и `global-error.tsx` — оба на языке страницы. Демо — `/demo/errors`.
 - **Server Action**: форма `/contact` валидируется через zod с переведёнными ошибками, отправляется и без JavaScript и при ошибке не теряет введённое.
-- **Переключатель языка** сохраняет query и рендерится на сервере (без `useSearchParams`). `#hash` при смене языка не сохраняется.
+- **Переключатель языка** — кнопка и меню обычных ссылок: работает с клавиатуры, до гидрации и без JavaScript. Query сохраняется, если скрипты загрузились, `#hash` — нет.
 - **Готовность к RTL**: направление каждой локали задано в `TEXT_DIRECTION` ([locales.ts](src/shared/config/locales.ts)), по нему выставляется `<html dir>`. Новая локаль без записи там — ошибка типов. Тест проверяет каждую страницу в обоих направлениях на экране 360 px.
-- **Проверки**: `check:translations` сверяет ключи, синтаксис ICU, аргументы, теги и plural-категории. Unit-тесты рендерят клиентскую форму во всех локалях без Next.js. E2e на Playwright гоняются против production-сборки в Chromium, Firefox и WebKit. CI на GitHub Actions.
+- **Проверки**: `check:translations` сверяет ключи, синтаксис ICU, аргументы, теги и plural-категории. ESLint находит текст, вписанный прямо в JSX. Unit-тесты рендерят клиентскую форму во всех локалях без Next.js. E2e на Playwright гоняются против production-сборки в Chromium, Firefox и WebKit и сами подхватывают новую страницу или локаль. CI на GitHub Actions.
 - **Структура FSD** с границами импортов через ESLint.
 
 ## Структура URL
@@ -77,9 +77,9 @@ npm run start
 | `npm run dev` | Dev-сервер на `:3000` |
 | `npm run build` | Production-сборка. `SITE_URL` нужен и ей, и работающему серверу |
 | `npm run start` | Запуск собранного приложения |
-| `npm run lint` | ESLint: правила `eslint-config-next`, FSD-границы импортов и запрет `next/link` и `useRouter`/`usePathname`/`redirect`/`permanentRedirect` из `next/navigation` |
+| `npm run lint` | ESLint: правила `eslint-config-next`, FSD-границы импортов, запрет `next/link` и `useRouter`/`usePathname`/`redirect`/`permanentRedirect` из `next/navigation`, запрет текста прямо в JSX мимо `messages/*.json` |
 | `npm run typecheck` | `next typegen && tsc --noEmit --incremental false`. Сначала генерируются route types, `next/root-params` и `en.d.json.ts`, затем проверяются типы |
-| `npm run check:translations` | Сверка `ru`/`uk` с `en.json`: ключи, типы значений, синтаксис ICU, аргументы (и вид значения: текст, число, дата), склонение по числу, ключи `select`, теги, пустые строки, plural-категории CLDR каждой локали, повторы ключей |
+| `npm run check:translations` | Сверка `ru`/`uk` с `en.json`: ключи, типы значений, синтаксис ICU, имена форматов, аргументы (и вид значения: текст, число, дата), склонение по числу, ключи `select`, теги, пустые строки, plural-категории CLDR каждой локали, повторы ключей и точки в них. С `-- --allow-missing` недостающий, лишний или пустой перевод — замечание, а не ошибка |
 | `npm run test:unit` | Unit-тесты на `node:test` без сборки: matcher proxy, разбор `href` для `Link`, fallback переводов, письмо, схема и рендер формы, сам `check:translations` |
 | `npm run test:e2e` | Playwright против **production-сборки** (сначала `npm run build`) |
 | `npm test` | `test:unit`, затем `test:e2e` |
@@ -91,7 +91,7 @@ npm run start
 - Тесты ждут тот же `SITE_URL`, с которым собрана сборка. По умолчанию обе стороны берут `http://localhost:3000`. `playwright.config.ts` читает `.env*` так же, как `next build`, поэтому значение из `.env.local` подхватят обе стороны. Если собирал с другим значением из окружения, запускай тесты с ним же.
 - Любая ошибка в консоли браузера или необработанное исключение на странице валит тест. Так же валит его 404 любого запроса, кроме самого документа на страницах 404. Так ловятся гидратационные расхождения и сообщения, которые забыли передать на клиент.
 
-CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) прогоняет по очереди `check:translations`, `lint`, `typecheck`, `build` и `npm test` с `SITE_URL=https://example.com`. Подробности в [docs/14-testing.md](docs/14-testing.md). Новые версии пакетов раз в неделю предлагает Dependabot ([.github/dependabot.yml](.github/dependabot.yml)).
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) прогоняет по очереди `check:translations` (с `--allow-missing`), `lint`, `typecheck`, `build` и `npm test` с `SITE_URL=https://example.com`. Подробности в [docs/14-testing.md](docs/14-testing.md). Новые версии пакетов раз в неделю предлагает Dependabot ([.github/dependabot.yml](.github/dependabot.yml)).
 
 ## Переменная `SITE_URL`
 

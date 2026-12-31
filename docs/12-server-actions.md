@@ -321,6 +321,8 @@ const values = state.status === 'error' ? state.values : undefined
   id="email"
   name="email"
   type="email"
+  dir="ltr"
+  // …
   defaultValue={values?.email}
 ```
 
@@ -366,6 +368,7 @@ export function ContactForm({ action }: Props) {
 - **`send` ловит ошибку самого запроса.** Он может не дойти до action: нет сети, вышел новый деплой, тело больше 1 МБ. Без `try/catch` ошибка заменила бы страницу на `error.tsx`, и текст посетителя пропал бы. `unstable_rethrow` пропускает дальше `redirect()` и `notFound()` из action. На сервере `useActionState` получает сам action: с обёрткой отправка без JS не работает.
 - **Toast — в `send`, а не в action и не в `useEffect`.** Action выполняется на сервере и не может вызвать клиентский UI. А эффекты Next.js запускает снова каждый раз, когда посетитель возвращается на страницу: она не размонтируется, а прячется ([02-app-router.md](./02-app-router.md#prefetch-optimisticrouting-и-скрытые-страницы)). Рядом форма рендерит `<p role="status">` с тем же текстом: он есть и в серверном HTML, поэтому успех виден и без JS.
 - **После ошибки фокус встаёт в первое неверное поле** (`useEffect` по `state`): заблокированная кнопка его теряет, а скринридер в поле прочитает текст ошибки.
+- **На RTL-странице у полей своё направление.** У email стоит `dir="ltr"` и `rtl:text-right`, иначе `alex+news@` при вводе выглядит как `@alex+news`. Полям `tel` и `url` тоже нужен `dir="ltr"`. Сообщение берёт направление от своего текста (`unicode-bidi: plaintext`), а пока поле пустое — от страницы. `dir="auto"` не подходит: арабский плейсхолдер уходил бы к левому краю.
 - **Пока action выполняется, переход по ссылке ждёт его ответа.** React объединяет незавершённые transitions. Долгую работу, например отправку письма, вынеси в очередь.
 - **`useTranslations('contactForm')` работает, потому что page оборачивает форму в `<ClientMessages namespaces={['contactForm']}>`.** Корневой layout отдаёт клиенту только namespace `error` ([03-translations.md](./03-translations.md)). Если забыть обёртку, next-intl на клиенте пишет `MISSING_MESSAGE` в консоль, и e2e-фикстура валит тест.
 - **Строки формы вынесены в отдельный namespace `contactForm`**: подписи, плейсхолдеры, кнопка, toast. Namespace `contact` (заголовок, вступление, `errors`) нужен только на сервере. Ошибки action возвращает уже переведёнными, поэтому `contact.errors` на клиент не уходит. e2e проверяет, что `/ru/contact` отдаёт клиенту `contactForm`, но не `contact`.
