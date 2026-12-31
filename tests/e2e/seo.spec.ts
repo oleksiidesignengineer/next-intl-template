@@ -1,4 +1,4 @@
-import { SITE_URL, expect, test } from './fixtures'
+import { PAGES, SITE_URL, expect, test } from './fixtures'
 
 const url = (path: string) => new URL(path, SITE_URL).toString()
 
@@ -103,10 +103,23 @@ test.describe('sitemap.xml and robots.txt', () => {
       const res = await fetch(new URL(new URL(loc).pathname, baseURL), { redirect: 'manual' })
       expect(res.status, loc).toBe(200)
       const html = await res.text()
+      expect(html, `${loc} asks not to be indexed`).not.toContain('<meta name="robots" content="noindex')
       const canonicals = [...html.matchAll(/<link rel="canonical" href="(.+?)"/g)].map(([, href]) => normalize(href))
       expect(canonicals, loc).toEqual([loc])
       const inHead = [...html.matchAll(/<link rel="alternate" hrefLang="(.+?)" href="(.+?)"/g)]
       expect(inHead.map(([, lang, href]) => `${lang} ${normalize(href)}`), loc).toEqual(alternates)
+    }
+  })
+
+  test('every indexable page is in the sitemap', async ({ request }) => {
+    const xml = await (await request.get('/sitemap.xml')).text()
+    for (const { url: page } of PAGES) {
+      const html = await (await request.get(page)).text()
+      if (html.includes('<meta name="robots" content="noindex')) continue
+      const canonical = html.match(/<link rel="canonical" href="(.+?)"/)?.[1]
+      expect(canonical, `canonical of ${page}`).toBeDefined()
+      // new URL(): Next.js writes the home page without the trailing slash.
+      expect(xml, page).toContain(`<loc>${new URL(canonical!)}</loc>`)
     }
   })
 

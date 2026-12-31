@@ -23,6 +23,10 @@ const i18nNavigationPaths = [
   },
 ];
 
+// Text for people comes from messages/*.json. Not seen by the rule: strings
+// inside {…}, for example {ok ? "Yes" : "No"}.
+const literalText = "Text for people goes through next-intl: t('key') from messages/*.json.";
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -42,6 +46,20 @@ const eslintConfig = defineConfig([
         paths: i18nNavigationPaths,
         patterns: fsdPatterns,
       }],
+    },
+  },
+  {
+    files: ["src/**/*.tsx"],
+    // No locale there, so the page is in English.
+    ignores: ["src/app/not-found.tsx"],
+    rules: {
+      "no-restricted-syntax": ["error",
+        { selector: "JSXText[value=/\\p{L}/u]", message: literalText },
+        {
+          selector: "JSXAttribute[name.name=/^(aria-label|alt|placeholder|title)$/] > Literal[value=/\\p{L}/u]",
+          message: literalText,
+        },
+      ],
     },
   },
 ]);

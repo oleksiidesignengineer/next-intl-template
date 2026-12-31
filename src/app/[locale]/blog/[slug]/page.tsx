@@ -1,21 +1,21 @@
 import { notFound } from 'next/navigation'
 import { getFormatter, getLocale, getTranslations } from 'next-intl/server'
 
-import { findPost, getAllSlugs } from '@/entities/post'
+import { findPost, getSlugs } from '@/entities/post'
 import { TEXT_DIRECTION } from '@/shared/config/locales'
-import { redirect } from '@/shared/i18n/navigation'
+import { internalHref, redirect } from '@/shared/i18n/navigation'
 import { buildPageMetadata } from '@/shared/seo/metadata'
 import Link from '@/shared/ui/Link'
 
 type Props = PageProps<'/[locale]/blog/[slug]'>
 
-// Every locale gets the slugs of ALL languages, not only its own. The proxy
-// sends a Russian browser from the English /blog/hello-world to
-// /ru/blog/hello-world, and the language switcher keeps the current slug too:
-// without these pages both would end in a 404. The page redirects such a slug
-// to its own one. The locale values come from [locale]/layout.tsx.
-export function generateStaticParams() {
-  return getAllSlugs().map((slug) => ({ slug }))
+// Only the slugs of this locale: with all of them the build would grow as
+// posts × languages × languages. A slug of another language still arrives here:
+// the proxy sends a Russian browser from the English /blog/hello-world to
+// /ru/blog/hello-world, and the language switcher keeps the current slug too.
+// Such a page is rendered on the first request and redirects to its own slug.
+export async function generateStaticParams() {
+  return getSlugs(await getLocale()).map((slug) => ({ slug }))
 }
 
 // An unknown slug is a real 404. By default the shell of the page is streamed
@@ -65,9 +65,8 @@ export default async function BlogPostPage({ params }: Props) {
   const locale = await getLocale()
   const post = findPost(locale, slug)
   if (!post) notFound()
-  // Slug of another language → the slug of this one. Untyped href: the same
-  // deliberate cast as in @/shared/ui/Link.
-  if (post.slug !== slug) redirect({ href: post.href as never, locale })
+  // Slug of another language → the slug of this one.
+  if (post.slug !== slug) redirect({ href: internalHref(post.href), locale })
 
   const t = await getTranslations('blog')
   const format = await getFormatter()

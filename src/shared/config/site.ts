@@ -7,8 +7,9 @@
  * back to http://localhost:3000.
  *
  * Set it for the build AND for the running server: static pages get it at build
- * time, pages rendered later (revalidation, slugs outside generateStaticParams)
- * read it from the environment of the server.
+ * time, pages rendered later (revalidation, slugs outside generateStaticParams,
+ * the first request for a non-ASCII slug) read it from the environment of the
+ * server.
  */
 function resolveSiteUrl(): URL {
   if (process.env.SITE_URL) {

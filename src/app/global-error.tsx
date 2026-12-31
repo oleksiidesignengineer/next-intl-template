@@ -8,12 +8,37 @@
 // client-side errors in the layout.)
 //
 // When active this file REPLACES the root layout, so it must render its own
-// <html>/<body> and cannot use next-intl (NextIntlClientProvider lives below
-// it) — hence the hardcoded English copy. Error boundaries must be Client
-// Components, and `metadata` is unsupported here. See docs/09-error-pages.md.
+// <html>/<body>, and useTranslations has no messages here (NextIntlClientProvider
+// lives below it) — hence the texts in this file. The locale is still in the
+// URL. Error boundaries must be Client Components, and `metadata` is unsupported
+// here. See docs/09-error-pages.md.
 
+import { type Locale, hasLocale } from 'next-intl'
 import type { ErrorInfo } from 'next/error'
+import { useParams } from 'next/navigation'
 import { useEffect } from 'react'
+
+import { TEXT_DIRECTION } from '@/shared/config/locales'
+import { routing } from '@/shared/i18n/routing'
+
+// A Record: a new locale is a type error until it has its texts.
+const TEXT: Record<Locale, { title: string; description: string; retry: string }> = {
+  en: {
+    title: 'Something went wrong',
+    description: 'An unexpected error occurred. Please try again.',
+    retry: 'Try again',
+  },
+  ru: {
+    title: 'Что-то пошло не так',
+    description: 'Произошла непредвиденная ошибка. Попробуй ещё раз.',
+    retry: 'Попробовать снова',
+  },
+  uk: {
+    title: 'Щось пішло не так',
+    description: 'Сталася неочікувана помилка. Спробуй ще раз.',
+    retry: 'Спробувати знову',
+  },
+}
 
 // `retry` is stable since Next.js 16.3 (was `unstable_retry`).
 export default function GlobalError({ error, retry }: Pick<ErrorInfo, 'error' | 'retry'>) {
@@ -22,9 +47,13 @@ export default function GlobalError({ error, retry }: Pick<ErrorInfo, 'error' | 
     console.error(error)
   }, [error])
 
+  const { locale: param } = useParams<{ locale?: string }>()
+  const locale = hasLocale(routing.locales, param) ? param : routing.defaultLocale
+  const text = TEXT[locale]
+
   return (
-    <html lang="en">
-      <title>Something went wrong</title>
+    <html lang={locale} dir={TEXT_DIRECTION[locale]}>
+      <title>{text.title}</title>
       <body
         style={{
           fontFamily:
@@ -40,10 +69,8 @@ export default function GlobalError({ error, retry }: Pick<ErrorInfo, 'error' | 
           {/* The page is replaced without a load: only role="alert" tells a
               screen reader about it. */}
           <div role="alert">
-            <h1 style={{ fontSize: '2rem', margin: 0 }}>Something went wrong</h1>
-            <p style={{ color: '#4b5563' }}>
-              An unexpected error occurred. Please try again.
-            </p>
+            <h1 style={{ fontSize: '2rem', margin: 0 }}>{text.title}</h1>
+            <p style={{ color: '#4b5563' }}>{text.description}</p>
             <button
               type="button"
               onClick={() => retry()}
@@ -57,7 +84,7 @@ export default function GlobalError({ error, retry }: Pick<ErrorInfo, 'error' | 
                 cursor: 'pointer',
               }}
             >
-              Try again
+              {text.retry}
             </button>
           </div>
         </main>

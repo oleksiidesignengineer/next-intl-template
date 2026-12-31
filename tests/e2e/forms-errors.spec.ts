@@ -1,4 +1,4 @@
-import { expect, gotoBeforeHydration, test } from './fixtures'
+import { expect, gotoBeforeHydration, switchLanguage, test } from './fixtures'
 
 test.describe('contact form (Server Action)', () => {
   test('shows translated errors and keeps what the user typed', async ({ page }) => {
@@ -82,6 +82,18 @@ test.describe('contact form (Server Action)', () => {
     expect(await toast.count()).toBeLessThan(2)
   })
 
+  test('on an RTL page an email is typed left to right, a message by its own text', async ({ page }) => {
+    await page.goto('/contact')
+    await page.evaluate(() => (document.documentElement.dir = 'rtl'))
+    const email = page.getByLabel('Email')
+    await expect(email).toHaveCSS('direction', 'ltr')
+    await expect(email).toHaveCSS('text-align', 'right')
+    const message = page.getByLabel('Message')
+    await expect(message).not.toHaveCSS('unicode-bidi', 'plaintext')
+    await message.fill('Hello, world!')
+    await expect(message).toHaveCSS('unicode-bidi', 'plaintext')
+  })
+
   test('an unknown locale in the bound argument falls back to English', async ({ request, baseURL }) => {
     // The bound argument travels through the client, without JS in a hidden field.
     const html = await (await request.get('/ru/contact')).text()
@@ -143,22 +155,26 @@ test('error boundary is localized and `retry` recovers', async ({ page, consoleE
 test('global-error replaces a broken layout and `retry` restores the page', async ({ page, consoleErrors }) => {
   await page.goto('/ru/o-nas')
   // The language switcher sits in the root layout, out of reach of
-  // [locale]/error.tsx. next-intl writes the cookie inside its transition.
-  await page.evaluate(() =>
+  // [locale]/error.tsx. next-intl writes the cookie twice: in the click handler of
+  // its Link, then in the router, inside the transition. Only an error in the
+  // transition reaches an error boundary.
+  await page.evaluate(() => {
+    let writes = 0
     Object.defineProperty(document, 'cookie', {
       get: () => '',
       set() {
-        throw new Error('Layout error thrown on purpose')
+        if (++writes > 1) throw new Error('Layout error thrown on purpose')
       },
     })
-  )
-  await page.getByRole('combobox', { name: 'Язык' }).selectOption('uk')
+  })
+  await switchLanguage(page, 'Українська')
 
   const alert = page.getByRole('alert')
-  await expect(alert.getByRole('heading')).toHaveText('Something went wrong')
-  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
-  await expect(page).toHaveTitle('Something went wrong')
-  await alert.getByRole('button', { name: 'Try again' }).click()
+  // No provider above it, but the locale of the URL is still known.
+  await expect(alert.getByRole('heading')).toHaveText('Что-то пошло не так')
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
+  await expect(page).toHaveTitle('Что-то пошло не так')
+  await alert.getByRole('button', { name: 'Попробовать снова' }).click()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('О шаблоне')
   await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
 

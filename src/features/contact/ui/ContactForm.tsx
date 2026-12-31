@@ -77,6 +77,9 @@ export function ContactForm({ action }: Props) {
           id="email"
           name="email"
           type="email"
+          // Left to right in any language: on an Arabic page 'alex+news@' would
+          // be drawn as '@alex+news' while it is typed.
+          dir="ltr"
           autoComplete="email"
           required
           readOnly={pending}
@@ -84,7 +87,7 @@ export function ContactForm({ action }: Props) {
           placeholder={t('placeholders.email')}
           aria-invalid={Boolean(fieldErrors?.email) || undefined}
           aria-describedby={fieldErrors?.email ? 'email-error' : undefined}
-          className="w-full border border-gray-300 rounded px-3 py-2 text-sm"
+          className="w-full border border-gray-300 rounded px-3 py-2 text-sm rtl:text-right"
         />
         {fieldErrors?.email && (
           <p id="email-error" role="alert" className="text-sm text-red-600">
@@ -107,7 +110,9 @@ export function ContactForm({ action }: Props) {
           placeholder={t('placeholders.message')}
           aria-invalid={Boolean(fieldErrors?.message) || undefined}
           aria-describedby={fieldErrors?.message ? 'message-error' : undefined}
-          className="w-full border border-gray-300 rounded px-3 py-2 text-sm"
+          // `plaintext`: each paragraph takes the direction of its own text. Not
+          // for the placeholder, which stays aligned with the page.
+          className="w-full border border-gray-300 rounded px-3 py-2 text-sm not-placeholder-shown:[unicode-bidi:plaintext]"
         />
         {fieldErrors?.message && (
           <p id="message-error" role="alert" className="text-sm text-red-600">

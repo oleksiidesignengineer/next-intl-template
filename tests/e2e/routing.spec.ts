@@ -13,7 +13,7 @@ test.describe('locale detection and prefixes', () => {
   test('`/` serves the default locale without a prefix', async ({ page }) => {
     const res = await page.goto('/')
     expect(res?.status()).toBe(200)
-    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+    await expect(page.locator('html')).toHaveAttribute('lang', defaultLocale)
   })
 
   test('ANY unprefixed URL follows the visitor\'s language, not only `/`', async ({ request }) => {
@@ -165,8 +165,8 @@ test.describe('404s', () => {
     // default locale; [...rest] turns it into the localized 404.
     const res = await page.goto('/xx/about')
     expect(res?.status()).toBe(404)
-    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
-    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible()
+    await expect(page.locator('html')).toHaveAttribute('lang', defaultLocale)
+    await expect(page.getByRole('navigation')).toBeVisible()
   })
 
   for (const path of ['/api/does-not-exist', '/unknown.txt', '/nested/unknown.txt']) {

@@ -6,6 +6,8 @@ import { LOCALE_NATIVE_NAMES } from '@/shared/config/locales'
 import { routing } from '@/shared/i18n/routing'
 import Link from '@/shared/ui/Link'
 
+import { NavLink } from './NavLink'
+
 const NAV_ITEMS = [
   { href: '/', key: 'home' },
   { href: '/about', key: 'about' },
@@ -23,10 +25,11 @@ export default async function SiteHeader() {
     <header className="border-b border-gray-200 bg-white">
       <div className="container mx-auto px-4 py-3 flex items-center justify-between gap-4">
         <nav aria-label={t('navLabel')} className="flex flex-wrap items-center gap-4 text-sm">
+          {/* <Suspense>: NavLink reads the URL, see the switcher below. */}
           {NAV_ITEMS.map(({ href, key }) => (
-            <Link key={href} href={href} className="hover:underline">
-              {t(key)}
-            </Link>
+            <Suspense key={href} fallback={<Link href={href}>{t(key)}</Link>}>
+              <NavLink href={href}>{t(key)}</NavLink>
+            </Suspense>
           ))}
         </nav>
         {/* Labels are passed from the server: the switcher needs no messages on

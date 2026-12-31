@@ -8,15 +8,26 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-text);
+}
+
+/* Geist is loaded in [locale]/layout.tsx and exposed as --font-geist-sans on
+   <html>; Arial is the pre-load/fallback. A script that Geist lacks gets its font
+   with `:lang(ar) { --font-text: … }`. [lang]: a text in another language (an
+   untranslated post, a name in the language switcher) picks the font again, so
+   Arabic on an English page and English on an Arabic one both have the right one.
+   :where() and the layer let <code lang> and the font-* classes win. */
+@layer base {
+  body,
+  :where([lang]) {
+    --font-text: var(--font-geist-sans);
+    font-family: var(--font-text), Arial, Helvetica, sans-serif;
+  }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  /* Geist is loaded in [locale]/layout.tsx and exposed as --font-geist-sans on
-     <html>; Arial is the pre-load/fallback. */
-  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
   /* A heading such as "Datenschutzerklärung" is wider than a phone: break the
      word instead of scrolling the page sideways. */
   overflow-wrap: break-word;

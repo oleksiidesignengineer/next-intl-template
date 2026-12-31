@@ -1,6 +1,8 @@
 import { loadEnvConfig } from '@next/env'
 import { defineConfig, devices } from '@playwright/test'
 
+import { routing } from './src/shared/i18n/routing'
+
 // Load .env* like `next build` does, so the tests expect the same SITE_URL
 // the static pages were built with (tests/e2e/fixtures.ts).
 loadEnvConfig(process.cwd())
@@ -23,9 +25,9 @@ export default defineConfig({
   fullyParallel: true,
   use: {
     baseURL: `http://localhost:${PORT}`,
-    // A neutral browser: no Accept-Language preference for ru/uk, so `/`
-    // serves the default locale unless a test sets the header itself.
-    locale: 'en-US',
+    // A browser in the default language: URLs without a prefix serve it, unless
+    // a test sets Accept-Language itself.
+    locale: routing.defaultLocale,
     trace: 'on-first-retry',
   },
   testDir: './tests/e2e',
