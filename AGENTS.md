@@ -51,6 +51,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - Server Component: `getTranslations('ns')` (async) или `useTranslations('ns')` (не-async) — сообщения остаются на сервере.
 - Client Component: `useTranslations('ns')`, но namespace должен быть передан провайдером. Layout отдаёт клиенту только `error` (для `error.tsx`). Островок страницы оборачивай в `<ClientMessages namespaces={['ns']}>`. У клиентского компонента свой namespace (`contactForm`), серверные строки страницы (`contact`: title, intro, errors) на клиент не уходят. Для пары строк проще передать переведённый текст пропом (так сделаны `LangSwitcher`, `ErrorTrigger`).
 - Даты, валюту и названия языков форматируй на сервере: ICU браузера отличается от ICU Node, и такой островок может сломать гидрацию (`docs/05-formatting.md`).
+- Контролируемое поле (`value` + `onChange`) можно изменить до гидрации, и React не вызовет `onChange`: в state останется старое значение, и следующий рендер сотрёт введённое. Считай значение из `ref` в `useEffect` (образец — `PluralsPlayground`). `<input>` с `defaultValue` это не нужно (`docs/03-translations.md`).
 - `onError`/`getMessageFallback` из `request.ts` действуют только на сервере.
 - `error.tsx` и `global-error.tsx` — `'use client'`, проп `retry` (стабилен с Next 16.3), типы `Pick<ErrorInfo, 'error' | 'retry'>` из `next/error`.
 
