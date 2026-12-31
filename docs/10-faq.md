@@ -58,7 +58,7 @@ export default function NotFound() {
 
 Текст ошибки: «`fetch(...)`, `cookies()`, `headers()`, `params`, `searchParams`, or `connection()` accessed outside of `<Suspense>` prevents the route from being prerendered». Если она называет одну страницу, та читает данные запроса вне `<Suspense>`: `cookies()`, `searchParams`, некешированный `fetch` или `params` маршрута без `generateStaticParams`. Если сразу много страниц, причина почти наверняка в `request.ts`: он выполняется при рендере каждой. Проверь три места:
 
-1. **`cookies()` или `headers()` в `getRequestConfig`.** Часовой пояс, тема, пользователь — всё это читай не в конфиге, а в маленьком компоненте под `<Suspense>` ([05-formatting.md](./05-formatting.md#часовой-пояс)).
+1. **`cookies()` или `headers()` в `getRequestConfig`.** Часовой пояс, тема, пользователь — всё это читай не в конфиге, а в маленьком компоненте под `<Suspense>` ([05-formatting.md](./05-formatting.md#часовой-пояс)). В конфиге cookie можно читать только для [раздела без языка в URL](./02-app-router.md#раздел-на-языке-пользователя).
 2. **`await requestLocale`.** Этот устаревший параметр читает `headers()`. Локаль бери из аргумента `locale` (явный override) и из `rootParams.locale()`, как в [`request.ts`](../src/shared/i18n/request.ts) шаблона.
 3. **`fetch` сообщений без `'use cache'`.** Как загружать словари из CMS — [ниже](#как-подключить-переводы-из-cms-или-tms).
 
@@ -137,6 +137,94 @@ Root params читаются только в Server Components и в функц�
 В `useEffect` такой toast не ставь: с Cache Components эффекты страницы запускаются снова, когда посетитель на неё возвращается ([12-server-actions.md](./12-server-actions.md#клиент-useactionstate-и-toast)).
 
 Для ошибок от сервера удобнее, чтобы Server Action сразу вернул переведённую строку: `submitContact` переводит ошибки валидации через `getTranslations({ locale, namespace: 'contact.errors' })`, поэтому namespace `contact` на клиент не уходит. Глобальный обработчик (axios interceptor, WebSocket) оформи как клиентский компонент под провайдером: он вызывает `useTranslations` и подписывается на события в `useEffect` с `[t]` в зависимостях. Его namespace тоже нужно передать на клиент. При строгой типизации ключей `t(code)` с произвольной строкой не скомпилируется: сначала сузь `code` до известного union.
+
+### Календарь из библиотеки на русской странице — по-английски
+
+Провайдер next-intl действует только на next-intl. У библиотеки компонентов локаль своя, и без настройки это английский (DayPicker) или язык браузера (React Aria). Посетитель с английским браузером видит на `/ru` календарь с `December 2026` и `Su Mo Tu`, поле даты с `mm/dd/yyyy`, а скринридер читает ему «Go to the Previous Month». Передай локаль каждой библиотеке, у которой есть свои тексты, даты или числа.
+
+**DayPicker.** Сделай обёртку и ставь на страницы её:
+
+```tsx
+'use client'
+// Example — src/shared/ui/Calendar.tsx, npm install @daypicker/react
+import { DayPicker, type DayPickerProps } from '@daypicker/react'
+import { type DayPickerLocale, enUS, ru, uk } from '@daypicker/react/locale'
+import { type Locale, useLocale } from 'next-intl'
+import { use } from 'react'
+import { browser } from 'react-dom'
+
+import { TEXT_DIRECTION } from '@/shared/config/locales'
+
+import '@daypicker/react/style.css'
+
+// A Record: a locale added to routing.ts is a type error until it is here too.
+const LOCALES: Record<Locale, DayPickerLocale> = { en: enUS, ru, uk }
+
+export function Calendar(props: DayPickerProps) {
+  use(browser()) // the calendar marks today, so only the browser can render it
+  const locale = useLocale()
+  // `dir` turns the arrows around in Arabic: DayPicker doesn't read <html dir>.
+  return <DayPicker {...props} locale={LOCALES[locale]} dir={TEXT_DIRECTION[locale]} />
+}
+```
+
+```tsx
+// Example — on a page
+<Suspense fallback={<div className="h-86" />}>
+  <Calendar mode="single" fixedWeeks />
+</Suspense>
+```
+
+- **Без `<Suspense>` и `use(browser())` сборка останавливается** на «unstable value `new Date()`»: календарь читает текущее время, чтобы отметить сегодняшний день. Зачем нужны оба — в [05-formatting.md](./05-formatting.md#живое-время-usenow-в-клиентском-островке). `fallback` держит место: с `fixedWeeks` высота календаря всегда 344 px, это `h-86`.
+- **Импортируй языки поимённо.** Весь набор (`import * as locales`) добавляет странице больше 100 КБ gzip.
+- `react-day-picker` — прежнее имя того же пакета, импорты у него такие же.
+
+**React Aria.** Хватит одного провайдера в layout, внутри `<ClientMessages>`:
+
+```tsx
+'use client'
+// Example — src/shared/ui/AriaLocale.tsx, npm install react-aria-components
+import { useLocale } from 'next-intl'
+import type { ReactNode } from 'react'
+import { I18nProvider } from 'react-aria-components/I18nProvider'
+
+export function AriaLocale({ children }: { children: ReactNode }) {
+  return <I18nProvider locale={useLocale()}>{children}</I18nProvider>
+}
+```
+
+```tsx
+// Example — src/app/[locale]/layout.tsx
+<main className="flex-1 container mx-auto px-4 py-8">
+  <AriaLocale>{children}</AriaLocale>
+</main>
+```
+
+`DateField` тоже читает текущее время, и ему нужны `<Suspense>` и `use(browser())`. `NumberField` обходится без них.
+
+**Грабли: `NumberField` портит число и с правильной локалью.** На `/ru` он не принимает точку, и из `12.50` получается 1250. На `/en` то же происходит с `12,50`. Ошибки в обоих случаях нет, поэтому для цен бери [поле с `parseDecimal`](./12-server-actions.md#числа-которые-вводит-человек).
+
+Проверено с `@daypicker/react` 10.0.3 и `react-aria-components` 1.23.0 в Chromium, Firefox и WebKit. В других библиотеках ищи проп `locale` или свой провайдер локали.
+
+### Посетитель включил перевод в браузере, и текст застыл или страница упала
+
+Переводчик заменяет текст на странице своими элементами `<font>`, а React об этом не знает. Если меняется текст, который стоит рядом с другим элементом, на экране остаётся старый: посетитель вводит имя Zoe, а там по-прежнему «Привет, Alex!». Если такой текст исчезает, React бросает `NotFoundError`, и вместо страницы открывается `error.tsx`.
+
+Дай собственный элемент каждому тексту, который меняется, появляется или исчезает рядом с другими узлами. Так обёрнуты строки в [`PluralsPlayground`](../src/app/[locale]/demo/plurals/_components/PluralsPlayground.tsx).
+
+```tsx
+// Example: {saving && t('saving')} without the <span> replaces the page with error.tsx
+<button onClick={toggle}>
+  {saving && <span>{t('saving')}</span>}
+  <b>{t('save')}</b>
+</button>
+```
+
+- Если текст в элементе один (`<button>{pending ? t('submitting') : t('submit')}</button>`), обёртка не нужна.
+- На названиях языков, брендах и коде ставь `translate="no"`, как на [`LangSwitcher`](../src/features/locale-switch/ui/LangSwitcher.tsx).
+- Не запрещай перевод всему сайту: он нужен тем, чьего языка у тебя нет.
+
+Проверено в Chromium, Firefox и WebKit с имитацией переводчика, которая заменяет текстовые узлы на `<font>`. С настоящим Google Translate не проверялось.
 
 ## Навигация и переключение языка
 
@@ -341,14 +429,24 @@ import type { Locale } from 'next-intl'
 async function getCachedMessages(locale: Locale) {
   'use cache'
   cacheLife('hours')
-  cacheTag('messages')
+  // The second tag: every dictionary contains the fallback texts of the default locale.
+  cacheTag(`messages:${locale}`, `messages:${routing.defaultLocale}`)
   return loadMessages(locale)
 }
 ```
 
 - Без `'use cache'` сборка падает: «encountered uncached or runtime data». С ним все страницы остаются статическими.
 - Срок кеша словаря становится сроком каждой страницы: с `cacheLife('hours')` сервер отвечает `Cache-Control: s-maxage=3600, stale-while-revalidate=82800`.
-- Чтобы новый перевод не ждал час, CMS дёргает webhook — Route Handler, который проверяет секрет и вызывает `revalidateTag('messages', 'max')`. Проверено: первый запрос после него ещё получает старый текст, следующий — новый. Если CMS в этот момент лежит, посетители продолжают видеть старые страницы с `200`.
+- Чтобы новый перевод не ждал час, CMS дёргает webhook — Route Handler, который проверяет секрет и вызывает `revalidateTag` для языка правки, например `revalidateTag('messages:ru', 'max')`. Проверено: первый запрос после него ещё получает старый текст, следующий — новый. Если CMS в этот момент лежит, посетители продолжают видеть старые страницы с `200`.
+- **Тегов два, чтобы правка одного слова не сбрасывала весь сайт.** После `revalidateTag('messages:ru', 'max')` обновляются только страницы `/ru/…`, остальные языки остаются `HIT`. Тег дефолтной локали стоит на каждом словаре, потому что в каждом лежит её запасной текст: исправил английскую строку — обновятся все языки, в том числе украинские страницы, где она показана вместо перевода. Локаль приходит в [вебхук](./11-dynamic-routes.md#сброс-вебхук-cms) снаружи, поэтому сначала проверь её:
+
+  ```ts
+  // Example — in the webhook, after the check of the secret
+  const { locale } = await request.json()
+  if (!hasLocale(routing.locales, locale)) return new Response(null, { status: 400 })
+
+  revalidateTag(`messages:${locale}`, 'max')
+  ```
 - Тип `Messages` выводится из локального `en.json`. Держи выгрузку из CMS в репозитории как контракт и гоняй по ней `check:translations`, иначе ключи и ICU-аргументы никто не проверит. Другую папку и её локали передай аргументами, исходная — первой: `npm run check:translations -- ./export en ru uk`.
 - Выгружай из TMS вложенный JSON. Плоский ключ `"home.title"` next-intl не найдёт, проверка сообщит `a dot in the key`.
 - Непереведённые строки Lokalise по умолчанию выгружает пустыми, и вместо них покажется английский текст. Crowdin по умолчанию подставляет исходный текст: такой пропуск проверка не заметит.
@@ -365,9 +463,104 @@ async function getCachedMessages(locale: Locale) {
 
 В реальном проекте `findPost` становится запросом к CMS в функции с `'use cache'`: некешированные данные `ensureStatic` на странице не пропустит. Свой slug у каждого языка, посты без перевода и сброс кеша — [11-dynamic-routes.md](./11-dynamic-routes.md), hreflang для них — [07-metadata-seo.md](./07-metadata-seo.md).
 
+### Где держать длинный текст: политика, условия, «О нас»
+
+Политику конфиденциальности на три экрана в `ru.json` не положишь: абзацы, списки и ссылки превратятся в десятки ключей. Держи такой текст в MDX, по файлу на язык рядом со страницей.
+
+```bash
+npm install @next/mdx@16.5.3 @mdx-js/loader @mdx-js/react @types/mdx   # @next/mdx in the version of next
+```
+
+```ts
+// example: next.config.ts
+import createMDX from '@next/mdx'
+
+const withMDX = createMDX()
+
+export default withNextIntl(withMDX(nextConfig))
+```
+
+```tsx
+// example: src/mdx-components.tsx
+import type { MDXComponents } from 'mdx/types'
+
+import Link from '@/shared/ui/Link'
+
+const components: MDXComponents = {
+  // [about us](/about) gets the locale and the localized path: /ru/o-nas.
+  a: ({ href = '', children }) => (
+    <Link href={href} className="text-blue-600 underline">
+      {children}
+    </Link>
+  ),
+  // Tailwind resets headings and lists to plain text.
+  h1: ({ children }) => <h1 className="text-3xl font-bold">{children}</h1>,
+  h2: ({ children }) => <h2 className="mt-6 text-xl font-semibold">{children}</h2>,
+  ul: ({ children }) => <ul className="list-disc ps-6">{children}</ul>,
+}
+
+export function useMDXComponents(): MDXComponents {
+  return components
+}
+```
+
+Без этого файла сборка падает. А строка с `a` нужна для ссылок: без неё `[о нас](/about)` в русском тексте ведёт на `/about`, а не на `/ru/o-nas`. То же касается текста из CMS: внутренние ссылки в нём рендерь через `Link`.
+
+```mdx
+{/* example: src/app/[locale]/privacy/_content/ru.mdx, next to en.mdx and uk.mdx */}
+export const metadata = {
+  title: 'Политика конфиденциальности',
+  description: 'Какие данные мы собираем и зачем.',
+}
+
+# Политика конфиденциальности
+
+Кто мы — [на странице «О нас»](/about).
+
+## Что мы храним
+
+- имя и адрес почты из формы;
+- текст сообщения.
+```
+
+```tsx
+// example: src/app/[locale]/privacy/page.tsx
+import { getLocale } from 'next-intl/server'
+import type { ComponentType } from 'react'
+
+import { buildPageMetadata } from '@/shared/seo/metadata'
+
+type Content = {
+  default: ComponentType
+  metadata: { title: string; description: string }
+}
+
+async function loadContent(): Promise<Content> {
+  return import(`./_content/${await getLocale()}.mdx`)
+}
+
+export async function generateMetadata() {
+  const { metadata } = await loadContent()
+  return buildPageMetadata({ href: '/privacy', ...metadata })
+}
+
+export default async function PrivacyPage() {
+  const { default: Text } = await loadContent()
+  return (
+    <article className="max-w-2xl space-y-4">
+      <Text />
+    </article>
+  )
+}
+```
+
+Осталось добавить `'/privacy'` в `STATIC_PAGES` ([sitemap.ts](../src/app/sitemap.ts)).
+
+`check:translations` эти файлы не видит. Забытый язык поймает сборка: без `uk.mdx` она остановится на `/uk/privacy` с «Cannot find module './_content/uk.mdx'». Устаревший перевод не поймает никто. Если страница нужна не на всех языках, смотри [11-dynamic-routes.md](./11-dynamic-routes.md#страница-есть-не-на-всех-языках).
+
 ### Как добавить новую локаль?
 
-Все шаги по порядку — в [AGENTS.md](../AGENTS.md#добавление-новой-локали), проверка перед релизом — в [15-production-checklist.md](./15-production-checklist.md#7-новая-локаль). Здесь — подробности о шрифтах, на них споткнуться легче всего.
+Все шаги по порядку — в [AGENTS.md](../AGENTS.md#добавление-новой-локали), проверка перед релизом — в [15-production-checklist.md](./15-production-checklist.md#7-новая-локаль). Здесь — подробности о шрифтах и переносах, на них споткнуться легче всего.
 
 - **Шрифт страниц.** `Geist({ subsets: ['latin', 'cyrillic'] })` в `[locale]/layout.tsx`: добавь нужный subset (например, `latin-ext` для польского или чешского). Арабицы, иврита, греческого, тайского и деванагари в Geist нет, для них нужен второй шрифт. Подключи его с `preload: false` (`subsets` тогда не нужны) и поставь первым для своего языка в `globals.css`:
 
@@ -383,6 +576,19 @@ async function getCachedMessages(locale: Locale) {
   Дописать шрифт в `font-family` после Geist недостаточно. next/font ставит за Geist запасной `Geist Fallback`, это `local("Arial")`, а в Arial есть арабица, иврит и греческий: до второго шрифта очередь не дойдёт. Проверь в DevTools: Computed → Rendered Fonts.
 - **Японский и китайский — без `next/font`.** Их знаков в Geist нет, и браузер сам берёт системный шрифт по `lang` (проверено на macOS). С Noto Sans JP и Noto Sans Arabic через `next/font` CSS каждой страницы вырос с 4,7 до 39,8 КБ gzip: 137 правил `@font-face` вместо 6, и почти все — японские.
 - **Шрифт OG-картинки.** Нехватку букв сборка ловит не всегда. Google Fonts отвечает `400`, только если в шрифте нет ни одного символа текста. Есть хотя бы пробел или латинское название — файл придёт, а недостающие буквы `next/og` молча возьмёт из другого шрифта обычным начертанием (арабский текст вместо этого роняет сборку, см. ниже). Поэтому в `opengraph-image.tsx` передай шрифт нужной письменности и посмотри на картинку глазами.
+- **Переносы строк.** Длинное немецкое слово в заголовке на телефоне рвётся без дефиса: «Datenschutzgrun / dverordnung». Японская строка в Chromium и WebKit может начаться со знака `ー`, а он должен стоять в конце предыдущей. Добавь в `globals.css` правило для своего языка:
+
+  ```css
+  /* example */
+  :is(h1, h2, h3):lang(de) {
+    hyphens: auto;
+  }
+  :lang(ja) {
+    line-break: strict;
+  }
+  ```
+
+  Всем языкам сразу `hyphens: auto` не включай. Русские и украинские заголовки с ним рвутся посреди слова, хотя оно целиком поместилось бы на следующей строке: «продак-шена». Проверено на macOS.
 
 Ничего не нужно делать с `Locale` в `global.d.ts`, `generateStaticParams`, hreflang, sitemap и `LOCALES` в [`tests/e2e/fixtures.ts`](../tests/e2e/fixtures.ts): всё это выводится из `routing.locales`. `LOCALE_NATIVE_NAMES` тоже, но название языка проверь глазами.
 

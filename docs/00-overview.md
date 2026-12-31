@@ -246,7 +246,8 @@ export default getRequestConfig(async ({ locale }) => {
 
 ## Куда дальше
 
-- Подключаешь локализацию к своему проекту: начни с [PORTABILITY.md](./PORTABILITY.md), потом пройди [15-production-checklist.md](./15-production-checklist.md).
+- Начинаешь свой продукт из копии шаблона: [PORTABILITY.md, «Свой продукт из шаблона»](./PORTABILITY.md#свой-продукт-из-шаблона).
+- Подключаешь локализацию к готовому проекту: начни с [PORTABILITY.md](./PORTABILITY.md), потом пройди [15-production-checklist.md](./15-production-checklist.md).
 - Разбираешься, как устроено: читай главы по порядку, от [01-setup.md](./01-setup.md) до [13-locale-persistence.md](./13-locale-persistence.md).
 - Проверки и CI описаны в [14-testing.md](./14-testing.md), частые вопросы собраны в [10-faq.md](./10-faq.md).
 

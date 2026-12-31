@@ -124,7 +124,7 @@ const NAV_ITEMS = [
    ```
 
    Так же устроены `ErrorTrigger label={t('trigger')}` на [/demo/errors](../src/app/[locale]/demo/errors/page.tsx) и `Toaster containerAriaLabel={t('notifications')}` в layout. Бонус для `LangSwitcher`: нативные имена языков считает `Intl.DisplayNames` один раз на сервере, поэтому ICU-данные Node и браузера не могут разойтись при гидрации.
-2. **Перенести состояние на сервер** (search params, cookie, БД). Сервер перерендерит переведённый текст сам. В шаблоне не используется, но для пагинации и фильтров это часто лучший вариант: состояние заодно живёт в URL. С Cache Components компонент, который читает `searchParams` или cookie, ставь под `<Suspense>`.
+2. **Перенести состояние на сервер** (search params, cookie, БД). Сервер перерендерит переведённый текст сам. В шаблоне не используется, но для пагинации и фильтров это часто лучший вариант: состояние заодно живёт в URL. С Cache Components компонент, который читает `searchParams` или cookie, ставь под `<Suspense>`. В `generateMetadata` их не читай: canonical уйдёт из `<head>` ([07-metadata-seo.md](./07-metadata-seo.md#canonical-уехал-из-head-страница-читает-searchparams)).
 3. **Вложенный провайдер с выборкой namespace'ов** — когда Client Component сам форматирует строки с динамическими аргументами. В шаблоне это [`ClientMessages`](../src/shared/i18n/ClientMessages.tsx), он стоит на странице рядом с островком:
 
    ```tsx
@@ -330,6 +330,23 @@ t.rich('terms', { link: (chunks) => chunks })
 **Грабли с генерацией.** `en.d.json.ts` в git не лежит. В чистом клоне и в CI его нет, и голый `tsc --noEmit` молча проверит аргументы по «рыхлым» типам. Поэтому проверяй типы через `npm run typecheck`: он начинает с `next typegen`. Опция находится под `experimental` — следи за changelog next-intl при обновлениях.
 
 **Чего типы не дают:** проверки, что `ru.json` и `uk.json` содержат те же ключи, аргументы и plural-категории, что `en.json`. Типы смотрят только на `en.json`. Паритет проверяет `npm run check:translations` ([14-testing.md](./14-testing.md)).
+
+### `t` как аргумент функции
+
+Функции, которая получает `t`, нужен его тип вместе с namespace:
+
+```ts
+// Example
+import type { useTranslations } from 'next-intl'
+
+type BlogT = ReturnType<typeof useTranslations<'blog'>>
+
+function heading(t: BlogT) {
+  return t('title')
+}
+```
+
+Ей подойдёт и `useTranslations('blog')`, и `await getTranslations('blog')`. Ключи и аргументы внутри функции проверяются, а чужой namespace TypeScript не заметит: `heading` примет и `t` от `contact`. Так же устроен тип `t` у [фабрики zod-схемы](./12-server-actions.md#фабрика-схемы), только взят он из `getTranslations`.
 
 ## Опционально: прекомпиляция сообщений
 
