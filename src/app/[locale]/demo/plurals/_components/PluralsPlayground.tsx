@@ -71,6 +71,8 @@ export function PluralsPlayground() {
         </label>
       </div>
 
+      {/* A text that changes has an element of its own: a browser translator
+          replaces the text nodes, and React would update the ones it removed. */}
       <ul className="space-y-3 text-lg">
         <li>
           <span className="text-xs text-gray-500 block">{'plural'}</span>
@@ -78,7 +80,7 @@ export function PluralsPlayground() {
         </li>
         <li>
           <span className="text-xs text-gray-500 block">{'interpolation'}</span>
-          {t('greeting', { name })}
+          <span>{t('greeting', { name })}</span>
         </li>
         <li>
           <span className="text-xs text-gray-500 block">{'rich text'}</span>
@@ -94,7 +96,7 @@ export function PluralsPlayground() {
         </li>
         <li>
           <span className="text-xs text-gray-500 block">{'select'}</span>
-          {t('role', { role })}
+          <span>{t('role', { role })}</span>
         </li>
       </ul>
     </div>
