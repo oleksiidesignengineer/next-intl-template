@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
+import { formats } from '../../src/shared/i18n/formats'
+
 // Dictionaries of its own: the languages and texts of the project can change.
 const directory = mkdtempSync(join(tmpdir(), 'messages-'))
 after(() => rmSync(directory, { recursive: true, force: true }))
@@ -108,11 +110,28 @@ describe('check:translations', () => {
     }
   })
 
+  test('knows the names from formats.ts', () => {
+    const messages = Object.fromEntries([
+      ...Object.keys(formats.dateTime).map((name) => [`date_${name}`, `{date, date, ${name}}`]),
+      ...Object.keys(formats.number).map((name) => [`number_${name}`, `{price, number, ${name}}`]),
+    ])
+    const { status, stderr } = checkRu(messages, messages)
+    assert.equal(status, 0, stderr)
+  })
+
+  test('finds a dot in a nested key too', () => {
+    const { status, stderr } = checkRu({ a: { 'b.c': 'A' } }, { a: { 'b.c': 'А' } }, '--allow-missing')
+    assert.equal(status, 1)
+    assert.match(stderr, /ru: b\.c — a dot in the key/)
+  })
+
   test('names the file with invalid JSON or a repeated key', () => {
     assert.match(checkRu({}, '{').stderr, /^✗ ru\.json: .*JSON/)
     assert.match(checkRu({}, 'null').stderr, /ru: ru\.json — null instead of an object/)
     assert.equal(checkRu({}, '[]', '--allow-missing').status, 1)
-    assert.match(checkRu({ a: 'A' }, '{"a":"Б","a":"А"}').stderr, /ru: ru\.json — the same key is written twice/)
+    const repeated = checkRu({ a: 'A' }, '{"a":"Б","a":"А"}', '--allow-missing')
+    assert.equal(repeated.status, 1)
+    assert.match(repeated.stderr, /ru: ru\.json — the same key is written twice/)
   })
 
   test('mentions a dictionary that no locale uses', () => {
