@@ -1,4 +1,4 @@
-import { test as base, expect } from '@playwright/test'
+import { test as base, expect, type Page } from '@playwright/test'
 
 import { routing } from '../../src/shared/i18n/routing'
 
@@ -45,5 +45,20 @@ export const test = base.extend<{ consoleErrors: string[] }>({
     { auto: true },
   ],
 })
+
+/**
+ * Opens a page whose scripts wait until the returned function is called. Until
+ * then only the static HTML is there, as on a slow network before hydration.
+ */
+export async function gotoBeforeHydration(page: Page, url: string) {
+  let load = () => {}
+  const loaded = new Promise<void>((resolve) => (load = resolve))
+  await page.route(/\/_next\/static\/.*\.js/, async (route) => {
+    await loaded
+    await route.continue()
+  })
+  await page.goto(url, { waitUntil: 'commit' })
+  return load
+}
 
 export { expect }

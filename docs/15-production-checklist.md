@@ -93,6 +93,7 @@
 - [ ] **`allowScripts` пересмотрен после добавления зависимостей.** Шаблон запрещает install-скрипты `@parcel/watcher`, `@swc/core`, `esbuild` и `fsevents`: без них сборка, lint, typecheck и тесты проходят. Новые пакеты со скриптами показывает `npm install-scripts ls`.
 - [ ] **ESLint 10 и блок `overrides` перенесены вместе.** Без `overrides` для `eslint-plugin-react`, `eslint-plugin-import` и `eslint-plugin-jsx-a11y` npm выводит `ERESOLVE`. Не включай `import/order`, `react/jsx-curly-spacing`, `react/jsx-equals-spacing`, `react/jsx-tag-spacing`, `react/jsx-space-before-closing` и `react/jsx-one-expression-per-line`: на ESLint 10 они падают с `TypeError`.
 - [ ] **TypeScript — 5.9, 6.0 или 6.0 + 7 рядом.** Один TS 7 ставить нельзя: typescript-eslint 8.79 требует `typescript >=4.8.4 <6.1.0`, и ESLint падает при загрузке конфига. Рецепт с двумя версиями — в [README](../README.md#стек).
+- [ ] **Обновления приходят сами.** [.github/dependabot.yml](../.github/dependabot.yml) открывает pull request раз в неделю. Оповещения об уязвимостях включи отдельно, в настройках репозитория на GitHub.
 
 ## Финальный прогон
 

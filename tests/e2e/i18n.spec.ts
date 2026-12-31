@@ -1,6 +1,6 @@
 import messages from '../../src/shared/i18n/messages/en.json'
 
-import { LOCALES, defaultLocale, expect, test } from './fixtures'
+import { LOCALES, defaultLocale, expect, gotoBeforeHydration, test } from './fixtures'
 
 const PAGES = ['/', '/about', '/blog', '/blog/hello-world', '/blog/i18n-best-practices', '/contact', '/demo/plurals', '/demo/formats', '/demo/errors']
 
@@ -118,13 +118,7 @@ test.describe('language switcher', () => {
   test('applies a language chosen before hydration', async ({ page }) => {
     // The switcher is in the static HTML, and React doesn't replay a change made
     // while the scripts are still loading.
-    let load = () => {}
-    const loaded = new Promise<void>((resolve) => (load = resolve))
-    await page.route(/\/_next\/static\/.*\.js/, async (route) => {
-      await loaded
-      await route.continue()
-    })
-    await page.goto('/about', { waitUntil: 'commit' })
+    const load = await gotoBeforeHydration(page, '/about')
     await page.getByRole('combobox', { name: 'Language' }).selectOption('uk')
     load()
     await expect(page).toHaveURL(/\/uk\/pro-nas$/)
@@ -161,6 +155,20 @@ test.describe('ICU demos', () => {
       await expect(items).toHaveText(text)
     }
     await expect(page.getByText('1-й шаг · 2-й шаг')).toBeVisible()
+  })
+
+  test('applies values typed before hydration', async ({ page }) => {
+    // React doesn't call onChange for them: the fields would show the new values
+    // next to the text for the old ones.
+    const load = await gotoBeforeHydration(page, '/ru/demo/plurals')
+    await page.getByRole('spinbutton', { name: 'Количество' }).fill('3')
+    await page.getByRole('textbox', { name: 'Имя' }).fill('Олена')
+    await page.getByRole('combobox', { name: 'Роль' }).selectOption('guest')
+    await expect(page.getByTestId('items')).toHaveText('1 элемент')
+    load()
+    await expect(page.getByTestId('items')).toHaveText('3 элемента')
+    await expect(page.getByText('Привет, Олена!')).toBeVisible()
+    await expect(page.getByText('Пользователь')).toBeVisible()
   })
 
   test('formats render on the server, live relative time in the browser', async ({ page, request }) => {

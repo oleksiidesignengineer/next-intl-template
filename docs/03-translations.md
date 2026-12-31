@@ -203,6 +203,24 @@ export function IntlErrorHandlingProvider({ children }: { children: ReactNode })
 
 Забытый namespace в `ClientMessages` ловит e2e: фикстура валит тест на любой `console.error`, а тест открывает каждый маршрут шаблона в каждой локали ([tests/e2e/i18n.spec.ts](../tests/e2e/i18n.spec.ts)). Статической проверки «какому клиентскому компоненту какой namespace нужен» нет. Документация next-intl признаёт, что выборку сейчас делают по знанию реализации, а автоматический tree-shaking сообщений пока в исследовании.
 
+### Поле изменили до гидрации
+
+Поля островка приходят в HTML готовыми, и посетитель может изменить их, пока скрипты ещё загружаются. React не вызывает для этого `onChange`: в поле уже стоит 3, а `t('items', { count })` по-прежнему показывает «1 элемент». Следующий рендер, например после ввода в соседнее поле, вернёт в поле старое значение, и введённое пропадёт. Поэтому [PluralsPlayground](../src/app/[locale]/demo/plurals/_components/PluralsPlayground.tsx) после гидрации считывает значения из самих полей:
+
+```tsx
+useEffect(() => {
+  if (countRef.current) setCount(Number(countRef.current.value))
+  // the same for the other fields
+}, [])
+```
+
+- Это касается контролируемых полей: `value` вместе с `onChange`. Полям с `defaultValue`, как в [ContactForm](../src/features/contact/ui/ContactForm.tsx), эффект не нужен: набранный текст остаётся и уходит в action.
+- Исключение — `<textarea>` с непустым начальным текстом. React при гидрации сам возвращает в него этот текст, и `ref` в эффекте уже не поможет. В форме контактов так бывает в одном случае: её отправили с ошибкой до загрузки скриптов и успели исправить сообщение, пока они грузятся. Проверено в Chromium, Firefox и WebKit на React 19.3.1, в шаблоне это не обойдено.
+- Отправить событие ещё раз, как делает [LangSwitcher](./06-navigation.md#4-выбор-до-гидрации-и-после-перезагрузки), для `<input>` недостаточно. React при гидрации запоминает уже изменённое значение и считает, что поле не менялось. У `<select>` такой проверки нет.
+- `autoComplete="off"` не даёт Firefox вернуть полям прежние значения после перезагрузки. Без него эффект принял бы их за ввод посетителя.
+
+Оба случая закреплены в e2e: `applies values typed before hydration` и `keeps what was typed before hydration`.
+
 ## Fallback на `defaultLocale`
 
 Ключ есть в `en.json`, но пропущен в `ru.json` — на `/ru` будет английский текст, а не путь ключа. **Это не дефолт next-intl**: библиотека берёт ровно те сообщения, что вернул `request.ts`, а в её документации это один файл активной локали. Fallback включён в `loadMessages` из [load-messages.ts](../src/shared/i18n/load-messages.ts):

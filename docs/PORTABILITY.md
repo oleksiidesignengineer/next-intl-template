@@ -184,6 +184,7 @@ Server Action, который вызывает `getTranslations('ns')` без л
 
   `next build` проверяет типы и в `tests/`: спек, который ссылается на демо-namespace (`i18n.spec.ts`), остановит сборку.
 - [.github/workflows/ci.yml](../.github/workflows/ci.yml): `check:translations` → lint → `typecheck` → build → `npm test` (unit, затем e2e против production-сборки), с `SITE_URL` в env.
+- [.github/dependabot.yml](../.github/dependabot.yml) переносится как есть. Правило для `typescript` нужно, пока typescript-eslint и eslint-config-next не принимают TypeScript 7 (сейчас оба требуют `<6.1.0`), правило для `@types/node` — пока в `engines` указана не последняя версия Node.js.
 - Подробности — [14-testing.md](./14-testing.md).
 - С проектом работают AI-агенты — перенеси в свой `AGENTS.md` разделы про next-intl из [AGENTS.md](../AGENTS.md) шаблона. Блоки `nextjs-agent-*` ведёт сам `next dev`.
 

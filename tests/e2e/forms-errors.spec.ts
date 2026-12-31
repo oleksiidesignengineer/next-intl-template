@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures'
+import { expect, gotoBeforeHydration, test } from './fixtures'
 
 test.describe('contact form (Server Action)', () => {
   test('shows translated errors and keeps what the user typed', async ({ page }) => {
@@ -17,6 +17,19 @@ test.describe('contact form (Server Action)', () => {
     await expect(page.getByLabel('Email')).toHaveAccessibleDescription('Введи корректный email')
     await expect(page.getByLabel('Email')).toBeFocused()
     expect(await page.locator('[data-sonner-toast]').count()).toBe(0)
+  })
+
+  test('keeps what was typed before hydration', async ({ page }) => {
+    const load = await gotoBeforeHydration(page, '/ru/contact')
+    await page.getByLabel('Email').fill('user@example.com')
+    load()
+    await page.waitForLoadState('networkidle')
+    // Controlled fields would lose the email here: typing in the next field
+    // renders the form again, with the value from the state.
+    await page.getByLabel('Сообщение').fill('Long enough message')
+    await expect(page.getByLabel('Email')).toHaveValue('user@example.com')
+    await page.getByRole('button', { name: 'Отправить' }).click()
+    await expect(page.locator('form [role="status"]')).toHaveText('Спасибо! Сообщение получено.')
   })
 
   test('success shows a localized toast and clears the form', async ({ page }) => {

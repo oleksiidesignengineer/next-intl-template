@@ -241,6 +241,7 @@ export default getRequestConfig(async ({ locale }) => {
 | [`tests/unit/`](../tests/unit/proxy-matcher.test.ts) | `node:test` без сборки: matcher proxy, `splitHref` и `localizePath`, fallback переводов, письмо, схема и рендер формы, сам `check:translations` |
 | [`tests/e2e/`](../tests/e2e/fixtures.ts), [`playwright.config.ts`](../playwright.config.ts) | E2e против production-сборки в Chromium, Firefox и WebKit, тест падает на любой console error |
 | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) | CI: translations → lint → typecheck → build → `npm test` (unit, затем e2e) |
+| [`.github/dependabot.yml`](../.github/dependabot.yml) | Еженедельные pull request с новыми версиями npm-пакетов и GitHub Actions |
 | [`AGENTS.md`](../AGENTS.md) | Короткие правила для AI-агентов. Два блока в нём ведёт сам `next dev` |
 
 ## Куда дальше
