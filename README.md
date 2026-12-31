@@ -91,7 +91,7 @@ npm run start
 - Тесты ждут тот же `SITE_URL`, с которым собрана сборка. По умолчанию обе стороны берут `http://localhost:3000`. `playwright.config.ts` читает `.env*` так же, как `next build`, поэтому значение из `.env.local` подхватят обе стороны. Если собирал с другим значением из окружения, запускай тесты с ним же.
 - Любая ошибка в консоли браузера или необработанное исключение на странице валит тест. Так же валит его 404 любого запроса, кроме самого документа на страницах 404. Так ловятся гидратационные расхождения и сообщения, которые забыли передать на клиент.
 
-CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) прогоняет по очереди `check:translations`, `lint`, `typecheck`, `build` и `npm test` с `SITE_URL=https://example.com`. Подробности в [docs/14-testing.md](docs/14-testing.md).
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) прогоняет по очереди `check:translations`, `lint`, `typecheck`, `build` и `npm test` с `SITE_URL=https://example.com`. Подробности в [docs/14-testing.md](docs/14-testing.md). Новые версии пакетов раз в неделю предлагает Dependabot ([.github/dependabot.yml](.github/dependabot.yml)).
 
 ## Переменная `SITE_URL`
 

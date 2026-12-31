@@ -1,0 +1,47 @@
+# Weekly pull requests with new versions. Each one runs the full CI: translations,
+# types, production build and end-to-end tests in three browsers.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      # Released together and pinned to the same exact version.
+      next:
+        patterns: ['next', '@next/*', 'eslint-config-next']
+      react:
+        patterns: ['react', 'react-dom', '@types/react', '@types/react-dom']
+      # Released together: the loader is pinned to the same tailwindcss version.
+      tailwind:
+        patterns: ['tailwindcss', '@tailwindcss/*']
+      # Localization gets its own pull request: a new version can change URLs,
+      # cookies or the text of dates and plurals.
+      i18n:
+        patterns: ['next-intl', '@formatjs/*']
+      # The rest. A major version comes as a separate pull request.
+      minor-and-patch:
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+    ignore:
+      # typescript-eslint and eslint-config-next need typescript <6.1.0. Remove
+      # when both accept 7.
+      - dependency-name: typescript
+        versions: ['>=6.1.0']
+      # Follows the lowest Node.js version in `engines`, not the latest one.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      actions:
+        patterns: ['*']
